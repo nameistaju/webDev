@@ -1,12 +1,17 @@
 import { isContentCommand, type ContentPingAck, type StudioStateSnapshot } from '@wis/shared-types';
 import { createRoot, type Root } from 'react-dom/client';
-import { ToolbarApp, toolbarCss } from '../modules/toolbar/index.js';
+import {
+  createInspectionService,
+  type InspectionServicePort,
+} from '../modules/inspection-engine/index.js';
+import { InspectionOverlay, ToolbarApp, toolbarCss } from '../modules/toolbar/index.js';
 import { createToolbarBridge } from './bridge.js';
 import { createShadowHost, type ShadowHostHandle } from './host.js';
 
 interface MountedToolbar {
   readonly host: ShadowHostHandle;
   readonly root: Root;
+  readonly inspection: InspectionServicePort;
 }
 
 declare global {
@@ -21,6 +26,7 @@ function unmountToolbar(): void {
   if (!activeInstance) return;
   const current = activeInstance;
   activeInstance = null;
+  current.inspection.destroy();
   current.root.unmount();
   current.host.destroy();
 }
@@ -30,14 +36,19 @@ function mountToolbar(snapshot: StudioStateSnapshot): void {
   const host = createShadowHost(toolbarCss, __TEST__);
   const root = createRoot(host.mountPoint);
   const bridge = createToolbarBridge();
+  const inspection = createInspectionService(document, window);
 
-  activeInstance = { host, root };
+  activeInstance = { host, root, inspection };
   root.render(
-    <ToolbarApp
-      initialSnapshot={snapshot}
-      bridge={bridge}
-      onRequestClose={() => unmountToolbar()}
-    />,
+    <>
+      <InspectionOverlay service={inspection} />
+      <ToolbarApp
+        initialSnapshot={snapshot}
+        bridge={bridge}
+        inspection={inspection}
+        onRequestClose={() => unmountToolbar()}
+      />
+    </>,
   );
 }
 

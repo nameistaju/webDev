@@ -3,6 +3,7 @@ import { DEFAULT_STUDIO_SNAPSHOT } from '@wis/shared-utils';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createInspectionService } from '../../src/modules/inspection-engine/index.js';
 import { ToolbarApp, type ToolbarBridge } from '../../src/modules/toolbar/index.js';
 
 (
@@ -31,6 +32,7 @@ function createMockBridge(initial: StudioStateSnapshot = DEFAULT_STUDIO_SNAPSHOT
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
+let activeService: ReturnType<typeof createInspectionService> | null = null;
 
 function mountToolbar(
   bridge: ToolbarBridge,
@@ -39,10 +41,16 @@ function mountToolbar(
 ) {
   container = document.createElement('div');
   document.body.appendChild(container);
+  activeService = createInspectionService(document, window);
   root = createRoot(container);
   act(() => {
     root?.render(
-      <ToolbarApp initialSnapshot={snapshot} bridge={bridge} onRequestClose={onClose} />,
+      <ToolbarApp
+        initialSnapshot={snapshot}
+        bridge={bridge}
+        inspection={activeService!}
+        onRequestClose={onClose}
+      />,
     );
   });
   return container;
@@ -55,6 +63,8 @@ afterEach(() => {
     });
     root = null;
   }
+  activeService?.destroy();
+  activeService = null;
   container?.remove();
   container = null;
 });
@@ -88,14 +98,25 @@ describe('ToolbarApp', () => {
     expect(moreContainer.querySelectorAll('button')).toHaveLength(7);
   });
 
-  it('shows honest planned status card when any tool is selected', async () => {
+  it('shows honest planned status card when a Phase 3+ tool is selected and active panels for Phase 2 tools', async () => {
     const host = mountToolbar(createMockBridge());
 
-    await clickAndFlush(byTestId(host, 'wis-tool-inspect'));
-
+    await clickAndFlush(byTestId(host, 'wis-tool-clone-page'));
     const card = byTestId(host, 'wis-planned-card');
-    expect(card.textContent).toContain('Inspect');
-    expect(card.textContent).toContain('Planned · Phase 2');
+    expect(card.textContent).toContain('Clone Page');
+    expect(card.textContent).toContain('Planned · Phase 4');
+
+    await clickAndFlush(byTestId(host, 'wis-tool-inspect'));
+    expect(byTestId(host, 'wis-panel-inspect')).toBeTruthy();
+
+    await clickAndFlush(byTestId(host, 'wis-tool-colors'));
+    expect(byTestId(host, 'wis-panel-colors')).toBeTruthy();
+
+    await clickAndFlush(byTestId(host, 'wis-tool-fonts'));
+    expect(byTestId(host, 'wis-panel-fonts')).toBeTruthy();
+
+    await clickAndFlush(byTestId(host, 'wis-tool-measure'));
+    expect(byTestId(host, 'wis-panel-measure')).toBeTruthy();
   });
 
   it('supports minimize/restore, theme toggle, settings panel, and close callback', async () => {
@@ -125,14 +146,11 @@ describe('ToolbarApp', () => {
     };
     const host = mountToolbar(createMockBridge(initialWithDefault), () => {}, initialWithDefault);
 
-    // Extra tools drawer is expanded immediately on initial mount
     expect(byTestId(host, 'wis-more-tools').querySelectorAll('button')).toHaveLength(7);
 
-    // Selecting a tool preserves expanded state
     await clickAndFlush(byTestId(host, 'wis-tool-inspect'));
     expect(byTestId(host, 'wis-more-tools').querySelectorAll('button')).toHaveLength(7);
 
-    // Unchecking "Expand extra tools by default" in settings collapses live drawer immediately
     await clickAndFlush(byTestId(host, 'wis-settings-toggle'));
     await clickAndFlush(byTestId(host, 'wis-setting-default-expanded'));
     expect(host.querySelector('[data-testid="wis-more-tools"]')).toBeNull();

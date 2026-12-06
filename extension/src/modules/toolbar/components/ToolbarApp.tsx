@@ -1,10 +1,16 @@
 import type {
+  ColorExtractionResult,
+  DomTreeSnapshot,
+  ElementInspection,
+  LayoutScanResult,
+  MeasurementSnapshot,
   StudioSettings,
   StudioStateSnapshot,
   ToolDefinition,
   ToolId,
   ToolbarPosition,
   ToolbarUiState,
+  TypographyExtractionResult,
 } from '@wis/shared-types';
 import { ADDITIONAL_TOOLS, MAIN_TOOLS, getToolById } from '@wis/shared-utils';
 import {
@@ -19,10 +25,17 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import type { InspectionServicePort } from '../../inspection-engine/index.js';
 import { useDrag } from '../hooks/useDrag.js';
 import { PlannedToolCard } from './PlannedToolCard.js';
 import { SettingsView } from './SettingsView.js';
 import { ToolIcon } from './ToolIcon.js';
+import { ColorsPanel } from './panels/ColorsPanel.js';
+import { DomLayersPanel } from './panels/DomLayersPanel.js';
+import { FlexGridPanel } from './panels/FlexGridPanel.js';
+import { InspectPanel } from './panels/InspectPanel.js';
+import { MeasurePanel } from './panels/MeasurePanel.js';
+import { TypographyPanel } from './panels/TypographyPanel.js';
 
 export interface ToolbarBridge {
   updateSettings(patch: Partial<StudioSettings>): Promise<StudioSettings>;
@@ -33,10 +46,16 @@ export interface ToolbarBridge {
 interface ToolbarAppProps {
   readonly initialSnapshot: StudioStateSnapshot;
   readonly bridge: ToolbarBridge;
+  readonly inspection: InspectionServicePort;
   readonly onRequestClose: () => void;
 }
 
-export function ToolbarApp({ initialSnapshot, bridge, onRequestClose }: ToolbarAppProps) {
+export function ToolbarApp({
+  initialSnapshot,
+  bridge,
+  inspection,
+  onRequestClose,
+}: ToolbarAppProps) {
   const [settings, setSettings] = useState<StudioSettings>(initialSnapshot.settings);
   const [uiState, setUiState] = useState<ToolbarUiState>(() => ({
     ...initialSnapshot.uiState,
@@ -46,8 +65,39 @@ export function ToolbarApp({ initialSnapshot, bridge, onRequestClose }: ToolbarA
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
+  // Phase 2 reactive inspection state
+  const [pickerMode, setPickerMode] = useState(() => inspection.getPickerMode());
+  const [selectedInspection, setSelectedInspection] = useState<ElementInspection | null>(() =>
+    inspection.getSelectedInspection(),
+  );
+  const [colorsData, setColorsData] = useState<ColorExtractionResult | null>(() =>
+    initialSnapshot.uiState.activeTool === 'colors' ? inspection.extractColors() : null,
+  );
+  const [typographyData, setTypographyData] = useState<TypographyExtractionResult | null>(() =>
+    initialSnapshot.uiState.activeTool === 'fonts' ? inspection.extractTypography() : null,
+  );
+  const [measurementData, setMeasurementData] = useState<MeasurementSnapshot>(() =>
+    inspection.getMeasurement(),
+  );
+  const [domTreeData, setDomTreeData] = useState<DomTreeSnapshot | null>(() =>
+    initialSnapshot.uiState.activeTool === 'dom-layers' ? inspection.scanDomTree() : null,
+  );
+  const [layoutData, setLayoutData] = useState<LayoutScanResult | null>(() =>
+    initialSnapshot.uiState.activeTool === 'flex-grid' ? inspection.scanLayouts() : null,
+  );
+
   const isDark = settings.theme === 'dark';
   const moreExpanded = uiState.moreExpanded ?? settings.defaultExpandedMore;
+
+  useEffect(() => {
+    return inspection.subscribeOverlay((overlay) => {
+      setPickerMode(inspection.getPickerMode());
+      setSelectedInspection(inspection.getSelectedInspection());
+      if (overlay.measurement) {
+        setMeasurementData(overlay.measurement);
+      }
+    });
+  }, [inspection]);
 
   const commitPosition = useCallback(
     async (position: ToolbarPosition) => {
@@ -121,18 +171,80 @@ export function ToolbarApp({ initialSnapshot, bridge, onRequestClose }: ToolbarA
     [bridge],
   );
 
+  const activateToolWorkflow = useCallback(
+    (toolId: ToolId | null) => {
+      if (!toolId) {
+        inspection.setPickerMode('idle');
+        inspection.highlightLayoutContainer(null, false);
+        return;
+      }
+
+      const def = getToolById(toolId);
+      if (def.status === 'planned') {
+        inspection.setPickerMode('idle');
+        inspection.highlightLayoutContainer(null, false);
+        return;
+      }
+
+      if (toolId !== 'flex-grid') {
+        inspection.highlightLayoutContainer(null, false);
+      }
+
+      switch (toolId) {
+        case 'inspect':
+          inspection.setPickerMode('inspect');
+          setSelectedInspection(inspection.getSelectedInspection());
+          break;
+        case 'colors':
+          inspection.setPickerMode('idle');
+          setColorsData(inspection.extractColors());
+          break;
+        case 'fonts':
+          inspection.setPickerMode('idle');
+          setTypographyData(inspection.extractTypography());
+          break;
+        case 'measure':
+          inspection.setPickerMode('measure-primary');
+          setMeasurementData(inspection.getMeasurement());
+          break;
+        case 'dom-layers':
+          inspection.setPickerMode('idle');
+          setDomTreeData(inspection.scanDomTree());
+          break;
+        case 'flex-grid':
+          inspection.setPickerMode('idle');
+          setLayoutData(inspection.scanLayouts());
+          break;
+      }
+    },
+    [inspection],
+  );
+
+  // Sync external picker mode on initial mount if persisted active tool uses picker
+  useEffect(() => {
+    if (initialSnapshot.uiState.activeTool === 'inspect') {
+      inspection.setPickerMode('inspect');
+    } else if (initialSnapshot.uiState.activeTool === 'measure') {
+      inspection.setPickerMode('measure-primary');
+    }
+  }, [initialSnapshot.uiState.activeTool, inspection]);
+
   const handleSelectTool = useCallback(
     (toolId: ToolId) => {
       setSettingsOpen(false);
       const nextActive = uiState.activeTool === toolId ? null : toolId;
+      activateToolWorkflow(nextActive);
       void handleUpdateUi({ activeTool: nextActive });
     },
-    [handleUpdateUi, uiState.activeTool],
+    [activateToolWorkflow, handleUpdateUi, uiState.activeTool],
   );
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      if (inspection.getPickerMode() !== 'idle') {
+        return;
+      }
       if (settingsOpen) {
         event.stopPropagation();
         setSettingsOpen(false);
@@ -140,12 +252,13 @@ export function ToolbarApp({ initialSnapshot, bridge, onRequestClose }: ToolbarA
       }
       if (uiState.activeTool) {
         event.stopPropagation();
+        activateToolWorkflow(null);
         void handleUpdateUi({ activeTool: null });
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [handleUpdateUi, settingsOpen, uiState.activeTool]);
+  }, [activateToolWorkflow, handleUpdateUi, inspection, settingsOpen, uiState.activeTool]);
 
   const activeTool: ToolDefinition | null = uiState.activeTool
     ? getToolById(uiState.activeTool)
@@ -165,6 +278,7 @@ export function ToolbarApp({ initialSnapshot, bridge, onRequestClose }: ToolbarA
 
   const renderToolButton = (tool: ToolDefinition) => {
     const selected = uiState.activeTool === tool.id;
+    const isPlanned = tool.status === 'planned';
     const baseBtn = isDark
       ? 'border-zinc-800/80 bg-zinc-900/75 text-zinc-300 hover:border-violet-500/45 hover:bg-zinc-800/90 hover:text-white'
       : 'border-zinc-200/90 bg-zinc-50 text-zinc-700 hover:border-violet-400/70 hover:bg-violet-50/40 hover:text-zinc-950';
@@ -178,11 +292,15 @@ export function ToolbarApp({ initialSnapshot, bridge, onRequestClose }: ToolbarA
         type="button"
         data-testid={`wis-tool-${tool.id}`}
         aria-pressed={selected}
-        title={`${tool.label} (Planned · Phase ${tool.plannedPhase})`}
+        title={
+          isPlanned
+            ? `${tool.label} (Planned · Phase ${tool.plannedPhase})`
+            : `${tool.label} (Ready)`
+        }
         onClick={() => handleSelectTool(tool.id)}
         className={`group relative flex h-12 flex-col items-center justify-center gap-1 rounded-lg border px-1.5 transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-violet-400 ${
           selected ? activeBtn : baseBtn
-        }`}
+        } ${isPlanned && !selected ? 'opacity-65 hover:opacity-95' : ''}`}
       >
         <ToolIcon id={tool.id} className="h-4 w-4 shrink-0" />
         <span className="max-w-full truncate text-[10px] leading-tight font-medium tracking-[-0.01em]">
@@ -199,6 +317,7 @@ export function ToolbarApp({ initialSnapshot, bridge, onRequestClose }: ToolbarA
         role="toolbar"
         aria-label="Web Inspector Studio (Minimized)"
         data-testid="wis-toolbar-minimized"
+        data-wis-ui="true"
         data-theme={settings.theme}
         style={{ ...stylePos, pointerEvents: 'auto' }}
         className={`wis-surface fixed flex items-center gap-2 rounded-full border px-3 py-1.5 backdrop-blur-md select-none ${shellSurface}`}
@@ -238,6 +357,7 @@ export function ToolbarApp({ initialSnapshot, bridge, onRequestClose }: ToolbarA
       role="toolbar"
       aria-label="Web Inspector Studio"
       data-testid="wis-toolbar"
+      data-wis-ui="true"
       data-theme={settings.theme}
       style={{ ...stylePos, pointerEvents: 'auto' }}
       className={`wis-surface fixed w-[548px] max-w-[calc(100vw-24px)] rounded-xl border p-2.5 backdrop-blur-md ${shellSurface}`}
@@ -264,7 +384,7 @@ export function ToolbarApp({ initialSnapshot, bridge, onRequestClose }: ToolbarA
                 : 'border-violet-300 bg-violet-100 text-violet-800'
             }`}
           >
-            Phase 1 Shell
+            Phase 2
           </span>
         </div>
 
@@ -385,11 +505,98 @@ export function ToolbarApp({ initialSnapshot, bridge, onRequestClose }: ToolbarA
         />
       )}
 
-      {!settingsOpen && activeTool && (
+      {!settingsOpen && activeTool?.status === 'planned' && (
         <PlannedToolCard
           tool={activeTool}
           isDark={isDark}
-          onDismiss={() => void handleUpdateUi({ activeTool: null })}
+          onDismiss={() => {
+            activateToolWorkflow(null);
+            void handleUpdateUi({ activeTool: null });
+          }}
+        />
+      )}
+
+      {!settingsOpen && activeTool?.id === 'inspect' && (
+        <InspectPanel
+          inspection={selectedInspection}
+          isPicking={pickerMode === 'inspect'}
+          isDark={isDark}
+          onTogglePicker={() =>
+            inspection.setPickerMode(pickerMode === 'inspect' ? 'idle' : 'inspect')
+          }
+          onSelectNode={(nodeId) => setSelectedInspection(inspection.inspectNode(nodeId))}
+          onToggleHide={(nodeId) => {
+            inspection.toggleNodeHidden(nodeId);
+            setSelectedInspection(inspection.getSelectedInspection());
+          }}
+          onRestoreHidden={() => {
+            inspection.restoreAllHidden();
+            setSelectedInspection(inspection.getSelectedInspection());
+          }}
+        />
+      )}
+
+      {!settingsOpen && activeTool?.id === 'colors' && (
+        <ColorsPanel
+          data={colorsData}
+          isDark={isDark}
+          onRescan={() => setColorsData(inspection.extractColors())}
+        />
+      )}
+
+      {!settingsOpen && activeTool?.id === 'fonts' && (
+        <TypographyPanel
+          data={typographyData}
+          isDark={isDark}
+          onRescan={() => setTypographyData(inspection.extractTypography())}
+        />
+      )}
+
+      {!settingsOpen && activeTool?.id === 'measure' && (
+        <MeasurePanel
+          snapshot={measurementData}
+          pickerMode={pickerMode}
+          isDark={isDark}
+          onStartMeasure={() => inspection.setPickerMode('measure-primary')}
+          onClear={() => {
+            inspection.clearMeasurement();
+            setMeasurementData(inspection.getMeasurement());
+          }}
+        />
+      )}
+
+      {!settingsOpen && activeTool?.id === 'dom-layers' && (
+        <DomLayersPanel
+          snapshot={domTreeData}
+          selectedNodeId={selectedInspection?.nodeId ?? null}
+          isDark={isDark}
+          onRefresh={() => setDomTreeData(inspection.scanDomTree())}
+          onSelectNode={(nodeId) => setSelectedInspection(inspection.inspectNode(nodeId))}
+          onHoverNode={(nodeId) => inspection.hoverNode(nodeId)}
+          onToggleHide={(nodeId) => {
+            inspection.toggleNodeHidden(nodeId);
+            setDomTreeData(inspection.scanDomTree());
+          }}
+          onRestoreHidden={() => {
+            inspection.restoreAllHidden();
+            setDomTreeData(inspection.scanDomTree());
+          }}
+        />
+      )}
+
+      {!settingsOpen && activeTool?.id === 'flex-grid' && (
+        <FlexGridPanel
+          data={layoutData}
+          isDark={isDark}
+          onRescan={() => setLayoutData(inspection.scanLayouts())}
+          onHighlight={(container, showAll) =>
+            inspection.highlightLayoutContainer(container, showAll)
+          }
+          onInspectNode={(nodeId) => {
+            inspection.highlightLayoutContainer(null, false);
+            setSelectedInspection(inspection.inspectNode(nodeId));
+            void handleUpdateUi({ activeTool: 'inspect' });
+          }}
         />
       )}
     </div>

@@ -171,12 +171,15 @@ test('loads unpacked extension, toggles toolbar, drags, minimizes/restores, swit
     await page.locator('[data-testid="wis-more-toggle"]').click();
     await expect(page.locator('[data-testid="wis-more-tools"] button')).toHaveCount(7);
 
-    // Verify planned tool card honesty and purple accent highlight
+    // Verify planned tool card honesty (Phase 4 tool) and purple accent highlight on Phase 2 ready tool
+    await page.locator('[data-testid="wis-tool-clone-page"]').click();
+    await expect(page.locator('[data-testid="wis-planned-card"]')).toContainText(
+      'Planned · Phase 4',
+    );
+
     const inspectTool = page.locator('[data-testid="wis-tool-inspect"]');
     await inspectTool.click();
-    await expect(page.locator('[data-testid="wis-planned-card"]')).toContainText(
-      'Planned · Phase 2',
-    );
+    await expect(page.locator('[data-testid="wis-panel-inspect"]')).toBeVisible();
     const activeTextColor = await inspectTool.evaluate((el) => getComputedStyle(el).color);
     expect(activeTextColor).not.toBe('rgb(212, 212, 216)');
 
@@ -277,7 +280,7 @@ test('remains clickable in Top Layer above transform/high-z-index headers and op
 
     // Toolbar must remain interactive inside the open modal dialog
     await page.locator('[data-testid="wis-tool-colors"]').click();
-    await expect(page.locator('[data-testid="wis-planned-card"]')).toContainText('Colors');
+    await expect(page.locator('[data-testid="wis-panel-colors"]')).toBeVisible();
   } finally {
     await context.close();
   }

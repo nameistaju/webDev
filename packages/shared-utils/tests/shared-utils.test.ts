@@ -23,8 +23,12 @@ describe('TOOL_REGISTRY', () => {
     expect(ids.size).toBe(21);
 
     for (const tool of TOOL_REGISTRY) {
-      expect(tool.status).toBe('planned');
-      expect([2, 3, 4, 5]).toContain(tool.plannedPhase);
+      if (tool.plannedPhase === 2) {
+        expect(tool.status).toBe('ready');
+      } else {
+        expect(tool.status).toBe('planned');
+        expect([3, 4, 5]).toContain(tool.plannedPhase);
+      }
       expect(getToolById(tool.id).label).toBe(tool.label);
     }
   });

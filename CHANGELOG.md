@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 — Phase 2: Core Website Inspection Engine (2026-12-07)
+
+- Added shared inspection data contracts in `packages/shared-types/src/inspection.ts`.
+- Implemented reusable core services: `dom-engine` (`DomNodeRegistry`, `VisibilityManager`, selectors/XPath, open Shadow DOM + same-origin iframe traversal, `ElementSelectionService`), `css-engine` (pure TS color parser/converter, computed & declared stylesheet extraction, CSS custom properties), and `inspection-engine` (`inspect`, `colors`, `typography`, `measurement`, `dom-layers`, `layout` facades).
+- Implemented Shadow DOM `InspectionOverlay` and 6 interactive Phase 2 tool panels (`Inspect` with DOM & CSS tabs, `Colors`, `Fonts`, `Measure`, `DOM Layers`, `Flex & Grid`).
+- Added unit tests (`engines.test.ts`) and 12-edge-case Playwright Chromium E2E tests (`phase2.spec.ts`).
+
 ## 0.1.0 — Phase 1: Extension Foundation (2026-12-06)
 
 - Initialized npm workspaces (`packages/shared-types`, `packages/shared-utils`, `extension/`).
