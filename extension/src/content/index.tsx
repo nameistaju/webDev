@@ -1,0 +1,78 @@
+import { isContentCommand, type ContentPingAck, type StudioStateSnapshot } from '@wis/shared-types';
+import { createRoot, type Root } from 'react-dom/client';
+import { ToolbarApp, toolbarCss } from '../modules/toolbar/index.js';
+import { createToolbarBridge } from './bridge.js';
+import { createShadowHost, type ShadowHostHandle } from './host.js';
+
+interface MountedToolbar {
+  readonly host: ShadowHostHandle;
+  readonly root: Root;
+}
+
+declare global {
+  interface Window {
+    __WIS_CONTENT_BOUND__?: boolean;
+  }
+}
+
+let activeInstance: MountedToolbar | null = null;
+
+function unmountToolbar(): void {
+  if (!activeInstance) return;
+  const current = activeInstance;
+  activeInstance = null;
+  current.root.unmount();
+  current.host.destroy();
+}
+
+function mountToolbar(snapshot: StudioStateSnapshot): void {
+  if (activeInstance) return;
+  const host = createShadowHost(toolbarCss, __TEST__);
+  const root = createRoot(host.mountPoint);
+  const bridge = createToolbarBridge();
+
+  activeInstance = { host, root };
+  root.render(
+    <ToolbarApp
+      initialSnapshot={snapshot}
+      bridge={bridge}
+      onRequestClose={() => unmountToolbar()}
+    />,
+  );
+}
+
+if (!window.__WIS_CONTENT_BOUND__) {
+  window.__WIS_CONTENT_BOUND__ = true;
+
+  chrome.runtime.onMessage.addListener((rawMessage, sender, sendResponse) => {
+    if (sender.id && sender.id !== chrome.runtime.id) return false;
+    if (!isContentCommand(rawMessage)) return false;
+
+    switch (rawMessage.type) {
+      case 'WIS_PING': {
+        const ack: ContentPingAck = { ok: true, mounted: activeInstance !== null };
+        sendResponse(ack);
+        return false;
+      }
+      case 'WIS_OPEN_TOOLBAR': {
+        mountToolbar(rawMessage.snapshot);
+        sendResponse({ ok: true });
+        return false;
+      }
+      case 'WIS_TOGGLE_TOOLBAR': {
+        if (activeInstance) {
+          unmountToolbar();
+        } else {
+          mountToolbar(rawMessage.snapshot);
+        }
+        sendResponse({ ok: true });
+        return false;
+      }
+      case 'WIS_CLOSE_TOOLBAR': {
+        unmountToolbar();
+        sendResponse({ ok: true });
+        return false;
+      }
+    }
+  });
+}

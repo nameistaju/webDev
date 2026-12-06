@@ -1,0 +1,221 @@
+import type { ToolDefinition, ToolId } from '@wis/shared-types';
+
+export const TOOL_REGISTRY: readonly ToolDefinition[] = [
+  // 14 Original Toolbar Tools
+  {
+    id: 'inspect',
+    label: 'Inspect',
+    shortLabel: 'Inspect',
+    group: 'main',
+    status: 'planned',
+    plannedPhase: 2,
+    shortcutHint: 'I',
+    description: 'Inspect DOM elements, box model, computed CSS, and matched rules.',
+  },
+  {
+    id: 'clone-page',
+    label: 'Clone Page',
+    shortLabel: 'Clone',
+    group: 'main',
+    status: 'planned',
+    plannedPhase: 4,
+    description: 'Reconstruct and export the active website via hybrid local companion.',
+  },
+  {
+    id: 'design-md',
+    label: 'Design MD',
+    shortLabel: 'Design MD',
+    group: 'main',
+    status: 'planned',
+    plannedPhase: 3,
+    description: 'Export page colors, typography, spacing, and tokens as Markdown.',
+  },
+  {
+    id: 'assets',
+    label: 'Assets',
+    shortLabel: 'Assets',
+    group: 'main',
+    status: 'planned',
+    plannedPhase: 3,
+    description: 'Discover and download images, SVGs, fonts, and media assets.',
+  },
+  {
+    id: 'colors',
+    label: 'Colors',
+    shortLabel: 'Colors',
+    group: 'main',
+    status: 'planned',
+    plannedPhase: 2,
+    shortcutHint: 'C',
+    description: 'Extract color palettes, CSS variables, and WCAG contrast pairs.',
+  },
+  {
+    id: 'fonts',
+    label: 'Fonts',
+    shortLabel: 'Fonts',
+    group: 'main',
+    status: 'planned',
+    plannedPhase: 2,
+    shortcutHint: 'F',
+    description: 'Inspect loaded font families, @font-face declarations, and type scales.',
+  },
+  {
+    id: 'measure',
+    label: 'Measure',
+    shortLabel: 'Measure',
+    group: 'main',
+    status: 'planned',
+    plannedPhase: 2,
+    shortcutHint: 'M',
+    description: 'Measure element dimensions, spacing distances, padding, and margins.',
+  },
+  {
+    id: 'edit-text',
+    label: 'Edit Text',
+    shortLabel: 'Edit Text',
+    group: 'main',
+    status: 'planned',
+    plannedPhase: 3,
+    description: 'Edit visible website copy inline with full undo/redo history.',
+  },
+  {
+    id: 'capture',
+    label: 'Capture',
+    shortLabel: 'Capture',
+    group: 'main',
+    status: 'planned',
+    plannedPhase: 3,
+    description: 'Capture viewport, full-page stitched, region, and element screenshots.',
+  },
+  {
+    id: 'responsive',
+    label: 'Responsive',
+    shortLabel: 'Responsive',
+    group: 'main',
+    status: 'planned',
+    plannedPhase: 4,
+    description: 'Test breakpoints and responsive viewport presets across screen widths.',
+  },
+  {
+    id: 'arrange',
+    label: 'Arrange',
+    shortLabel: 'Arrange',
+    group: 'main',
+    status: 'planned',
+    plannedPhase: 4,
+    description: 'Visually adjust layout gaps, flex/grid alignment, and element order.',
+  },
+  {
+    id: 'swap-font',
+    label: 'Swap Font',
+    shortLabel: 'Swap Font',
+    group: 'main',
+    status: 'planned',
+    plannedPhase: 4,
+    description: 'Preview system or custom local webfonts across headings and body text.',
+  },
+  {
+    id: 'ai-slop',
+    label: 'AI Slop',
+    shortLabel: 'AI Slop',
+    group: 'main',
+    status: 'planned',
+    plannedPhase: 5,
+    description: 'Run local design-quality heuristics with optional BYOK AI analysis.',
+  },
+  {
+    id: 'tech-stack',
+    label: 'Tech Stack',
+    shortLabel: 'Tech Stack',
+    group: 'main',
+    status: 'planned',
+    plannedPhase: 3,
+    description: 'Detect frontend frameworks, libraries, bundlers, and meta generators.',
+  },
+
+  // 7 Additional Tools (Expandable Drawer)
+  {
+    id: 'flex-grid',
+    label: 'Flex & Grid',
+    shortLabel: 'Flex/Grid',
+    group: 'more',
+    status: 'planned',
+    plannedPhase: 2,
+    shortcutHint: 'G',
+    description: 'Visualize CSS Flexbox and Grid tracks, gaps, areas, and line numbers.',
+  },
+  {
+    id: 'a11y',
+    label: 'Accessibility',
+    shortLabel: 'A11y',
+    group: 'more',
+    status: 'planned',
+    plannedPhase: 5,
+    description: 'Audit WCAG compliance via lazy-loaded axe-core, landmarks, and tab order.',
+  },
+  {
+    id: 'design-system',
+    label: 'Design System',
+    shortLabel: 'Tokens',
+    group: 'more',
+    status: 'planned',
+    plannedPhase: 3,
+    description: 'Extract structured W3C Design Tokens (DTCG) and CSS custom properties.',
+  },
+  {
+    id: 'visual-diff',
+    label: 'Visual Diff',
+    shortLabel: 'Compare',
+    group: 'more',
+    status: 'planned',
+    plannedPhase: 5,
+    description: 'Compare live pages against saved captures or uploaded reference images.',
+  },
+  {
+    id: 'dom-layers',
+    label: 'DOM Layers',
+    shortLabel: 'Layers',
+    group: 'more',
+    status: 'planned',
+    plannedPhase: 4,
+    description: 'Explore DOM tree hierarchy, z-index stacking contexts, and visibility.',
+  },
+  {
+    id: 'animations',
+    label: 'Animations',
+    shortLabel: 'Motion',
+    group: 'more',
+    status: 'planned',
+    plannedPhase: 5,
+    description: 'Inspect CSS keyframes and Web Animations with playback scrubbing.',
+  },
+  {
+    id: 'asset-library',
+    label: 'Asset Library',
+    shortLabel: 'Library',
+    group: 'more',
+    status: 'planned',
+    plannedPhase: 5,
+    description: 'Organize, convert, and reuse extracted assets in local project history.',
+  },
+] as const;
+
+export const MAIN_TOOLS: readonly ToolDefinition[] = TOOL_REGISTRY.filter(
+  (tool) => tool.group === 'main',
+);
+
+export const ADDITIONAL_TOOLS: readonly ToolDefinition[] = TOOL_REGISTRY.filter(
+  (tool) => tool.group === 'more',
+);
+
+export function getToolById(id: ToolId): ToolDefinition {
+  const found = TOOL_REGISTRY.find((tool) => tool.id === id);
+  if (!found) {
+    throw new Error(`Unknown tool id: ${id}`);
+  }
+  return found;
+}
+
+export function isToolId(value: unknown): value is ToolId {
+  return typeof value === 'string' && TOOL_REGISTRY.some((tool) => tool.id === value);
+}

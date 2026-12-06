@@ -1,0 +1,397 @@
+import type {
+  StudioSettings,
+  StudioStateSnapshot,
+  ToolDefinition,
+  ToolId,
+  ToolbarPosition,
+  ToolbarUiState,
+} from '@wis/shared-types';
+import { ADDITIONAL_TOOLS, MAIN_TOOLS, getToolById } from '@wis/shared-utils';
+import {
+  ChevronDown,
+  ChevronUp,
+  GripHorizontal,
+  Maximize2,
+  Minus,
+  Moon,
+  Settings,
+  Sun,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { useDrag } from '../hooks/useDrag.js';
+import { PlannedToolCard } from './PlannedToolCard.js';
+import { SettingsView } from './SettingsView.js';
+import { ToolIcon } from './ToolIcon.js';
+
+export interface ToolbarBridge {
+  updateSettings(patch: Partial<StudioSettings>): Promise<StudioSettings>;
+  resetSettings(): Promise<StudioSettings>;
+  updateUiState(patch: Partial<ToolbarUiState>): Promise<ToolbarUiState>;
+}
+
+interface ToolbarAppProps {
+  readonly initialSnapshot: StudioStateSnapshot;
+  readonly bridge: ToolbarBridge;
+  readonly onRequestClose: () => void;
+}
+
+export function ToolbarApp({ initialSnapshot, bridge, onRequestClose }: ToolbarAppProps) {
+  const [settings, setSettings] = useState<StudioSettings>(initialSnapshot.settings);
+  const [uiState, setUiState] = useState<ToolbarUiState>(() => ({
+    ...initialSnapshot.uiState,
+    moreExpanded:
+      initialSnapshot.uiState.moreExpanded ?? initialSnapshot.settings.defaultExpandedMore,
+  }));
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  const isDark = settings.theme === 'dark';
+  const moreExpanded = uiState.moreExpanded ?? settings.defaultExpandedMore;
+
+  const commitPosition = useCallback(
+    async (position: ToolbarPosition) => {
+      try {
+        const next = await bridge.updateUiState({ position });
+        setUiState(next);
+        setErrorBanner(null);
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : 'Failed to save position');
+      }
+    },
+    [bridge],
+  );
+
+  const { containerRef, position, dragHandlers, resetPosition } = useDrag({
+    initialPosition: uiState.position,
+    onCommitPosition: commitPosition,
+  });
+
+  const handleUpdateSettings = useCallback(
+    async (patch: Partial<StudioSettings>) => {
+      const previousSettings = settings;
+      const previousMoreExpanded = uiState.moreExpanded;
+      setSettings((prev) => ({ ...prev, ...patch }));
+      if (patch.defaultExpandedMore !== undefined) {
+        setUiState((prev) => ({
+          ...prev,
+          moreExpanded: patch.defaultExpandedMore ?? prev.moreExpanded,
+        }));
+      }
+      try {
+        const next = await bridge.updateSettings(patch);
+        setSettings(next);
+        if (patch.defaultExpandedMore !== undefined) {
+          setUiState((prev) => ({ ...prev, moreExpanded: next.defaultExpandedMore }));
+        }
+        setErrorBanner(null);
+      } catch (err) {
+        setSettings(previousSettings);
+        if (patch.defaultExpandedMore !== undefined) {
+          setUiState((prev) => ({ ...prev, moreExpanded: previousMoreExpanded }));
+        }
+        setErrorBanner(err instanceof Error ? err.message : 'Failed to save settings');
+      }
+    },
+    [bridge, settings, uiState.moreExpanded],
+  );
+
+  const handleResetSettings = useCallback(async () => {
+    try {
+      const next = await bridge.resetSettings();
+      setSettings(next);
+      setUiState((prev) => ({ ...prev, moreExpanded: next.defaultExpandedMore }));
+      setErrorBanner(null);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to reset settings');
+    }
+  }, [bridge]);
+
+  const handleUpdateUi = useCallback(
+    async (patch: Partial<ToolbarUiState>) => {
+      setUiState((prev) => ({ ...prev, ...patch }));
+      try {
+        const next = await bridge.updateUiState(patch);
+        setUiState(next);
+        setErrorBanner(null);
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : 'Failed to save toolbar state');
+      }
+    },
+    [bridge],
+  );
+
+  const handleSelectTool = useCallback(
+    (toolId: ToolId) => {
+      setSettingsOpen(false);
+      const nextActive = uiState.activeTool === toolId ? null : toolId;
+      void handleUpdateUi({ activeTool: nextActive });
+    },
+    [handleUpdateUi, uiState.activeTool],
+  );
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (settingsOpen) {
+        event.stopPropagation();
+        setSettingsOpen(false);
+        return;
+      }
+      if (uiState.activeTool) {
+        event.stopPropagation();
+        void handleUpdateUi({ activeTool: null });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [handleUpdateUi, settingsOpen, uiState.activeTool]);
+
+  const activeTool: ToolDefinition | null = uiState.activeTool
+    ? getToolById(uiState.activeTool)
+    : null;
+
+  const shellSurface = isDark
+    ? 'bg-[#0c0d12]/95 text-zinc-100 border-zinc-800/90 shadow-[0_18px_48px_rgba(0,0,0,0.68)]'
+    : 'bg-white/95 text-zinc-900 border-zinc-200 shadow-[0_14px_38px_rgba(15,23,42,0.16)]';
+
+  const iconBtnClass = isDark
+    ? 'text-zinc-400 hover:bg-zinc-800/90 hover:text-zinc-100 focus-visible:outline-violet-400'
+    : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-violet-600';
+
+  const stylePos = position
+    ? { left: `${position.x}px`, top: `${position.y}px` }
+    : { left: '50%', bottom: '24px', transform: 'translateX(-50%)' };
+
+  const renderToolButton = (tool: ToolDefinition) => {
+    const selected = uiState.activeTool === tool.id;
+    const baseBtn = isDark
+      ? 'border-zinc-800/80 bg-zinc-900/75 text-zinc-300 hover:border-violet-500/45 hover:bg-zinc-800/90 hover:text-white'
+      : 'border-zinc-200/90 bg-zinc-50 text-zinc-700 hover:border-violet-400/70 hover:bg-violet-50/40 hover:text-zinc-950';
+    const activeBtn = isDark
+      ? 'border-violet-500/75 bg-violet-500/15 text-violet-300 shadow-[inset_0_0_0_1px_rgba(139,92,246,0.2)]'
+      : 'border-violet-600 bg-violet-50 text-violet-700';
+
+    return (
+      <button
+        key={tool.id}
+        type="button"
+        data-testid={`wis-tool-${tool.id}`}
+        aria-pressed={selected}
+        title={`${tool.label} (Planned · Phase ${tool.plannedPhase})`}
+        onClick={() => handleSelectTool(tool.id)}
+        className={`group relative flex h-12 flex-col items-center justify-center gap-1 rounded-lg border px-1.5 transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-violet-400 ${
+          selected ? activeBtn : baseBtn
+        }`}
+      >
+        <ToolIcon id={tool.id} className="h-4 w-4 shrink-0" />
+        <span className="max-w-full truncate text-[10px] leading-tight font-medium tracking-[-0.01em]">
+          {tool.shortLabel}
+        </span>
+      </button>
+    );
+  };
+
+  if (uiState.minimized) {
+    return (
+      <div
+        ref={containerRef}
+        role="toolbar"
+        aria-label="Web Inspector Studio (Minimized)"
+        data-testid="wis-toolbar-minimized"
+        data-theme={settings.theme}
+        style={{ ...stylePos, pointerEvents: 'auto' }}
+        className={`wis-surface fixed flex items-center gap-2 rounded-full border px-3 py-1.5 backdrop-blur-md select-none ${shellSurface}`}
+        {...dragHandlers}
+      >
+        <GripHorizontal
+          className={`h-3.5 w-3.5 cursor-grab ${isDark ? 'text-zinc-500' : 'text-zinc-400'}`}
+          aria-hidden="true"
+        />
+        <span className="h-2 w-2 rounded-full bg-violet-500" aria-hidden="true" />
+        <span className="text-[11px] font-semibold tracking-tight">Inspector Studio</span>
+        <button
+          type="button"
+          data-testid="wis-restore-btn"
+          aria-label="Restore toolbar"
+          onClick={() => void handleUpdateUi({ minimized: false })}
+          className={`rounded-full p-1 transition focus-visible:outline-2 ${iconBtnClass}`}
+        >
+          <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          data-testid="wis-close-btn"
+          aria-label="Close toolbar"
+          onClick={onRequestClose}
+          className={`rounded-full p-1 transition focus-visible:outline-2 ${iconBtnClass}`}
+        >
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      role="toolbar"
+      aria-label="Web Inspector Studio"
+      data-testid="wis-toolbar"
+      data-theme={settings.theme}
+      style={{ ...stylePos, pointerEvents: 'auto' }}
+      className={`wis-surface fixed w-[548px] max-w-[calc(100vw-24px)] rounded-xl border p-2.5 backdrop-blur-md ${shellSurface}`}
+    >
+      {/* Header / Drag Handle */}
+      <div
+        data-testid="wis-drag-handle"
+        className="mb-2 flex cursor-grab items-center justify-between gap-2 px-0.5 py-0.5 select-none active:cursor-grabbing"
+        {...dragHandlers}
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <GripHorizontal
+            className={`h-3.5 w-3.5 shrink-0 ${isDark ? 'text-zinc-500' : 'text-zinc-400'}`}
+            aria-hidden="true"
+          />
+          <span className="h-2 w-2 shrink-0 rounded-full bg-violet-500" aria-hidden="true" />
+          <span className="truncate text-[11px] font-semibold tracking-tight">
+            Web Inspector Studio
+          </span>
+          <span
+            className={`hidden rounded-full border px-1.5 py-0.5 text-[9px] font-medium sm:inline-block ${
+              isDark
+                ? 'border-violet-500/35 bg-violet-500/15 text-violet-300'
+                : 'border-violet-300 bg-violet-100 text-violet-800'
+            }`}
+          >
+            Phase 1 Shell
+          </span>
+        </div>
+
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            data-testid="wis-theme-toggle"
+            aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={isDark ? 'Light theme' : 'Dark theme'}
+            onClick={() => void handleUpdateSettings({ theme: isDark ? 'light' : 'dark' })}
+            className={`rounded-md p-1 transition focus-visible:outline-2 ${iconBtnClass}`}
+          >
+            {isDark ? (
+              <Sun className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            data-testid="wis-settings-toggle"
+            aria-label="Toggle settings"
+            aria-pressed={settingsOpen}
+            title="Settings"
+            onClick={() => setSettingsOpen((prev) => !prev)}
+            className={`rounded-md p-1 transition focus-visible:outline-2 ${
+              settingsOpen
+                ? isDark
+                  ? 'bg-violet-500/20 text-violet-300'
+                  : 'bg-violet-100 text-violet-700'
+                : iconBtnClass
+            }`}
+          >
+            <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="wis-minimize-btn"
+            aria-label="Minimize toolbar"
+            title="Minimize"
+            onClick={() => void handleUpdateUi({ minimized: true })}
+            className={`rounded-md p-1 transition focus-visible:outline-2 ${iconBtnClass}`}
+          >
+            <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="wis-close-btn"
+            aria-label="Close toolbar"
+            title="Close"
+            onClick={onRequestClose}
+            className={`rounded-md p-1 transition focus-visible:outline-2 ${iconBtnClass}`}
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {/* Main 14 Original Tools */}
+      <div data-testid="wis-main-tools" className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
+        {MAIN_TOOLS.map(renderToolButton)}
+      </div>
+
+      {/* Expandable 7 Additional Tools */}
+      <div className="mt-2">
+        <button
+          type="button"
+          data-testid="wis-more-toggle"
+          aria-expanded={moreExpanded}
+          onClick={() => void handleUpdateUi({ moreExpanded: !moreExpanded })}
+          className={`flex w-full items-center justify-between rounded-md border px-2.5 py-1 text-[10px] font-medium transition focus-visible:outline-2 focus-visible:outline-violet-400 ${
+            isDark
+              ? 'border-zinc-800/90 bg-zinc-900/60 text-zinc-400 hover:border-violet-500/40 hover:bg-zinc-800/80 hover:text-zinc-200'
+              : 'border-zinc-200 bg-zinc-100/80 text-zinc-600 hover:border-violet-400/60 hover:bg-zinc-200/70 hover:text-zinc-900'
+          }`}
+        >
+          <span>More Tools (7)</span>
+          {moreExpanded ? (
+            <ChevronUp className="h-3.5 w-3.5 text-violet-400" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+        </button>
+
+        {moreExpanded && (
+          <div
+            data-testid="wis-more-tools"
+            className="mt-1.5 grid grid-cols-4 gap-1.5 sm:grid-cols-7"
+          >
+            {ADDITIONAL_TOOLS.map(renderToolButton)}
+          </div>
+        )}
+      </div>
+
+      {errorBanner && (
+        <div
+          role="alert"
+          className="mt-2 rounded border border-red-500/40 bg-red-500/15 px-2 py-1 text-[10px] text-red-300"
+        >
+          {errorBanner}
+        </div>
+      )}
+
+      {settingsOpen && (
+        <SettingsView
+          settings={settings}
+          isDark={isDark}
+          onUpdateSettings={handleUpdateSettings}
+          onResetSettings={handleResetSettings}
+          onResetPosition={async () => {
+            const pos = resetPosition();
+            await handleUpdateUi({ position: pos });
+          }}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {!settingsOpen && activeTool && (
+        <PlannedToolCard
+          tool={activeTool}
+          isDark={isDark}
+          onDismiss={() => void handleUpdateUi({ activeTool: null })}
+        />
+      )}
+    </div>
+  );
+}

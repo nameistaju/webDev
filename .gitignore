@@ -1,0 +1,10 @@
+node_modules/
+extension/dist/
+dist/
+coverage/
+test-results/
+playwright-report/
+.agents/
+*.tsbuildinfo
+.env
+.env.*
