@@ -1,6 +1,7 @@
 import type {
   ColorExtractionResult,
   DomTreeSnapshot,
+  EditHistoryStatus,
   ElementInspection,
   LayoutScanResult,
   MeasurementSnapshot,
@@ -20,11 +21,13 @@ import {
   Maximize2,
   Minus,
   Moon,
+  Paintbrush,
   Settings,
   Sun,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { EditManagerPort } from '../../editing-engine/index.js';
 import type { InspectionServicePort } from '../../inspection-engine/index.js';
 import { useDrag } from '../hooks/useDrag.js';
 import { PlannedToolCard } from './PlannedToolCard.js';
@@ -32,8 +35,9 @@ import { SettingsView } from './SettingsView.js';
 import { ToolIcon } from './ToolIcon.js';
 import { ColorsPanel } from './panels/ColorsPanel.js';
 import { DomLayersPanel } from './panels/DomLayersPanel.js';
+import { EditTextPanel } from './panels/EditTextPanel.js';
 import { FlexGridPanel } from './panels/FlexGridPanel.js';
-import { InspectPanel } from './panels/InspectPanel.js';
+import { InspectPanel, type InspectTab } from './panels/InspectPanel.js';
 import { MeasurePanel } from './panels/MeasurePanel.js';
 import { TypographyPanel } from './panels/TypographyPanel.js';
 
@@ -47,6 +51,7 @@ interface ToolbarAppProps {
   readonly initialSnapshot: StudioStateSnapshot;
   readonly bridge: ToolbarBridge;
   readonly inspection: InspectionServicePort;
+  readonly editManager: EditManagerPort;
   readonly onRequestClose: () => void;
 }
 
@@ -54,6 +59,7 @@ export function ToolbarApp({
   initialSnapshot,
   bridge,
   inspection,
+  editManager,
   onRequestClose,
 }: ToolbarAppProps) {
   const [settings, setSettings] = useState<StudioSettings>(initialSnapshot.settings);
@@ -86,6 +92,13 @@ export function ToolbarApp({
     initialSnapshot.uiState.activeTool === 'flex-grid' ? inspection.scanLayouts() : null,
   );
 
+  // Phase 3 reactive editing state
+  const [inspectTab, setInspectTab] = useState<InspectTab>('overview');
+  const [historyStatus, setHistoryStatus] = useState<EditHistoryStatus>(() =>
+    editManager.getHistoryStatus(),
+  );
+  const [editVersion, setEditVersion] = useState(0);
+
   const isDark = settings.theme === 'dark';
   const moreExpanded = uiState.moreExpanded ?? settings.defaultExpandedMore;
 
@@ -96,6 +109,19 @@ export function ToolbarApp({
       setMeasurementData(overlay.measurement ?? { primary: null, target: null, distance: null });
     });
   }, [inspection]);
+
+  useEffect(() => {
+    return editManager.subscribe((nextStatus) => {
+      setHistoryStatus(nextStatus);
+      setEditVersion((v) => v + 1);
+      setSelectedInspection(inspection.getSelectedInspection());
+    });
+  }, [editManager, inspection]);
+
+  const editableSnapshot = useMemo(() => {
+    void editVersion;
+    return selectedInspection ? editManager.getEditableSnapshot(selectedInspection.nodeId) : null;
+  }, [editManager, editVersion, selectedInspection]);
 
   const commitPosition = useCallback(
     async (position: ToolbarPosition) => {
@@ -193,6 +219,10 @@ export function ToolbarApp({
           inspection.setPickerMode('inspect');
           setSelectedInspection(inspection.getSelectedInspection());
           break;
+        case 'edit-text':
+          inspection.setPickerMode('inspect');
+          setSelectedInspection(inspection.getSelectedInspection());
+          break;
         case 'colors':
           inspection.setPickerMode('idle');
           setColorsData(inspection.extractColors());
@@ -220,7 +250,10 @@ export function ToolbarApp({
 
   // Sync external picker mode on initial mount if persisted active tool uses picker
   useEffect(() => {
-    if (initialSnapshot.uiState.activeTool === 'inspect') {
+    if (
+      initialSnapshot.uiState.activeTool === 'inspect' ||
+      initialSnapshot.uiState.activeTool === 'edit-text'
+    ) {
       inspection.setPickerMode('inspect');
     } else if (initialSnapshot.uiState.activeTool === 'measure') {
       inspection.setPickerMode('measure-primary');
@@ -382,11 +415,42 @@ export function ToolbarApp({
                 : 'border-violet-300 bg-violet-100 text-violet-800'
             }`}
           >
-            Phase 2
+            Phase 3
           </span>
         </div>
 
         <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            data-testid="wis-style-editor-toggle"
+            aria-label="Toggle Visual Style Editor"
+            aria-pressed={uiState.activeTool === 'inspect' && inspectTab === 'edit'}
+            title="Visual Style Editor"
+            onClick={() => {
+              setSettingsOpen(false);
+              if (uiState.activeTool === 'inspect' && inspectTab === 'edit') {
+                setInspectTab('overview');
+                return;
+              }
+              setInspectTab('edit');
+              if (uiState.activeTool !== 'inspect') {
+                if (!inspection.getSelectedInspection()) {
+                  inspection.setPickerMode('inspect');
+                }
+                void handleUpdateUi({ activeTool: 'inspect' });
+              }
+            }}
+            className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-medium transition focus-visible:outline-2 ${
+              uiState.activeTool === 'inspect' && inspectTab === 'edit'
+                ? isDark
+                  ? 'bg-violet-500/20 text-violet-300'
+                  : 'bg-violet-100 text-violet-700'
+                : iconBtnClass
+            }`}
+          >
+            <Paintbrush className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Style Editor</span>
+          </button>
           <button
             type="button"
             data-testid="wis-theme-toggle"
@@ -517,8 +581,12 @@ export function ToolbarApp({
       {!settingsOpen && activeTool?.id === 'inspect' && (
         <InspectPanel
           inspection={selectedInspection}
+          editableSnapshot={editableSnapshot}
+          historyStatus={historyStatus}
+          activeTab={inspectTab}
           isPicking={pickerMode === 'inspect'}
           isDark={isDark}
+          onTabChange={setInspectTab}
           onTogglePicker={() =>
             inspection.setPickerMode(pickerMode === 'inspect' ? 'idle' : 'inspect')
           }
@@ -530,6 +598,71 @@ export function ToolbarApp({
           onRestoreHidden={() => {
             inspection.restoreAllHidden();
             setSelectedInspection(inspection.getSelectedInspection());
+          }}
+          onApplyStyle={(property, rawValue, groupKey) =>
+            selectedInspection
+              ? editManager.setStyleProperty(
+                  selectedInspection.nodeId,
+                  property,
+                  rawValue,
+                  groupKey,
+                )
+              : { ok: false, error: 'No element selected' }
+          }
+          onResetStyleProperty={(property) => {
+            if (selectedInspection) {
+              editManager.resetStyleProperty(selectedInspection.nodeId, property);
+            }
+          }}
+          onUndo={() => {
+            editManager.undo();
+          }}
+          onRedo={() => {
+            editManager.redo();
+          }}
+          onResetElement={() => {
+            if (selectedInspection) {
+              editManager.resetElement(selectedInspection.nodeId);
+            }
+          }}
+          onResetPage={() => {
+            editManager.resetAllPageEdits();
+          }}
+        />
+      )}
+
+      {!settingsOpen && activeTool?.id === 'edit-text' && (
+        <EditTextPanel
+          snapshot={editableSnapshot}
+          historyStatus={historyStatus}
+          isPicking={pickerMode === 'inspect'}
+          isDark={isDark}
+          onTogglePicker={() =>
+            inspection.setPickerMode(pickerMode === 'inspect' ? 'idle' : 'inspect')
+          }
+          onUpdateTextNode={(textIndex, nextText) => {
+            if (editableSnapshot) {
+              editManager.setTextNode(editableSnapshot.nodeId, textIndex, nextText);
+            }
+          }}
+          onResetText={() => {
+            if (editableSnapshot) {
+              editManager.resetText(editableSnapshot.nodeId);
+            }
+          }}
+          onUndo={() => {
+            editManager.undo();
+          }}
+          onRedo={() => {
+            editManager.redo();
+          }}
+          onResetElement={() => {
+            if (editableSnapshot) {
+              editManager.resetElement(editableSnapshot.nodeId);
+            }
+          }}
+          onResetPage={() => {
+            editManager.resetAllPageEdits();
           }}
         />
       )}

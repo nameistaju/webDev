@@ -19,6 +19,7 @@ export interface DomTraversalResult {
 export function isExtensionOwnElement(element: Element | null): boolean {
   if (!element) return false;
   if (element.tagName.toLowerCase() === EXTENSION_HOST_TAG) return true;
+  if (element.hasAttribute('data-wis-ui') || element.closest('[data-wis-ui]')) return true;
   const root = element.getRootNode();
   if (root instanceof ShadowRoot) {
     return isExtensionOwnElement(root.host);

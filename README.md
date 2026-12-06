@@ -2,10 +2,10 @@
 
 Local-first Manifest V3 Chrome extension for website inspection, design extraction, visual editing, and cloning.
 
-## Phase 1 Status (Extension Foundation — v0.1.0)
+## Phase 3 Status (Visual Editing Engine — v0.3.0)
 
-- **Ready in Phase 1:** Manifest V3 service worker shell (`activeTab`, `scripting`, `storage`), direct extension icon toggle (`chrome.action.onClicked` & `Alt+Shift+I`), Top-Layer Shadow DOM (`popover="manual"`) floating toolbar, 14 original tools + expandable 7 additional tools registry (honestly marked `Planned · Phase 2–5`), dragging with `ResizeObserver` viewport clamping, minimize/restore, dark/light themes, purple active accents, synchronized settings, and clean teardown/reinjection.
-- **Planned (Phases 2–5):** Active tool execution engines (`Inspect`, `Colors`, `Fonts`, `Measure`, `Flex & Grid`, `Design MD`, `Design System`, `Assets`, `Capture`, `Edit Text`, `Tech Stack`, `Clone Page` + `local-companion`, `Responsive`, `Arrange`, `Swap Font`, `DOM Layers`, `Accessibility`, `Visual Diff`, `Animations`, `Asset Library`, `AI Slop`).
+- **Ready in Phase 1–3:** MV3 service worker shell (`activeTab`, `scripting`, `storage`), direct extension icon toggle (`Alt+Shift+I`), Top-Layer Shadow DOM floating toolbar, reusable inspection engine (`Inspect`, `Colors`, `Fonts`, `Measure`, `DOM Layers`, `Flex & Grid`), and live visual editing engine (`Edit Text` + `Visual Edit` panel with Colors, Typography, Spacing & Dimensions, Appearance, `!important` preservation, and command-pattern Undo/Redo/Reset).
+- **Planned (Phases 4–5):** `Arrange`, `Swap Font`, `Design MD`, `Design System`, `Assets`, `Capture`, `Tech Stack`, `Clone Page` + `local-companion`, `Responsive`, `Accessibility`, `Visual Diff`, `Animations`, `Asset Library`, `AI Slop`.
 
 ## Development Commands
 

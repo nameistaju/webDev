@@ -3,6 +3,7 @@ import { DEFAULT_STUDIO_SNAPSHOT } from '@wis/shared-utils';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createEditManager, type EditManagerPort } from '../../src/modules/editing-engine/index.js';
 import { createInspectionService } from '../../src/modules/inspection-engine/index.js';
 import { ToolbarApp, type ToolbarBridge } from '../../src/modules/toolbar/index.js';
 
@@ -33,6 +34,7 @@ function createMockBridge(initial: StudioStateSnapshot = DEFAULT_STUDIO_SNAPSHOT
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 let activeService: ReturnType<typeof createInspectionService> | null = null;
+let activeEditManager: EditManagerPort | null = null;
 
 function mountToolbar(
   bridge: ToolbarBridge,
@@ -42,6 +44,9 @@ function mountToolbar(
   container = document.createElement('div');
   document.body.appendChild(container);
   activeService = createInspectionService(document, window);
+  activeEditManager = createEditManager(activeService.getRegistry(), () => {
+    activeService?.refreshGeometry();
+  });
   root = createRoot(container);
   act(() => {
     root?.render(
@@ -49,6 +54,7 @@ function mountToolbar(
         initialSnapshot={snapshot}
         bridge={bridge}
         inspection={activeService!}
+        editManager={activeEditManager!}
         onRequestClose={onClose}
       />,
     );
@@ -63,6 +69,8 @@ afterEach(() => {
     });
     root = null;
   }
+  activeEditManager?.destroy();
+  activeEditManager = null;
   activeService?.destroy();
   activeService = null;
   container?.remove();
@@ -154,5 +162,42 @@ describe('ToolbarApp', () => {
     await clickAndFlush(byTestId(host, 'wis-settings-toggle'));
     await clickAndFlush(byTestId(host, 'wis-setting-default-expanded'));
     expect(host.querySelector('[data-testid="wis-more-tools"]')).toBeNull();
+  });
+
+  it('activates Edit Text panel and Visual Style Editor via header toggle with undo/redo', async () => {
+    const targetHeading = document.createElement('h2');
+    targetHeading.textContent = 'Phase 3 Heading';
+    document.body.appendChild(targetHeading);
+
+    const host = mountToolbar(createMockBridge());
+    const nodeId = activeService!.getRegistry().getOrAssignId(targetHeading);
+    act(() => {
+      activeService!.inspectNode(nodeId);
+    });
+
+    await clickAndFlush(byTestId(host, 'wis-tool-edit-text'));
+    expect(byTestId(host, 'wis-edit-text-panel')).toBeTruthy();
+
+    await clickAndFlush(byTestId(host, 'wis-style-editor-toggle'));
+    expect(byTestId(host, 'wis-visual-editor')).toBeTruthy();
+
+    const colorInput = byTestId(host, 'wis-style-input-color') as HTMLInputElement;
+    expect(colorInput).toBeTruthy();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(colorInput, '#a855f7');
+      colorInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(targetHeading.style.color).toBe('rgb(168, 85, 247)');
+
+    await clickAndFlush(byTestId(host, 'wis-edit-undo'));
+    expect(targetHeading.style.color).toBe('');
+
+    await clickAndFlush(byTestId(host, 'wis-edit-redo'));
+    expect(targetHeading.style.color).toBe('rgb(168, 85, 247)');
+
+    await clickAndFlush(byTestId(host, 'wis-edit-reset-page'));
+    expect(targetHeading.style.color).toBe('');
+    targetHeading.remove();
   });
 });

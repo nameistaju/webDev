@@ -1,30 +1,60 @@
-import type { ElementInspection } from '@wis/shared-types';
+import type {
+  EditHistoryStatus,
+  EditableElementSnapshot,
+  ElementInspection,
+  ValidationResult,
+} from '@wis/shared-types';
 import { ChevronRight, Copy, Crosshair, Eye, EyeOff, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { copyText } from '../../utils/clipboard.js';
+import { EditHistoryBar } from './EditHistoryBar.js';
+import { VisualEditorPanel } from './VisualEditorPanel.js';
+
+export type InspectTab = 'overview' | 'computed' | 'declared' | 'edit';
 
 interface InspectPanelProps {
   readonly inspection: ElementInspection | null;
+  readonly editableSnapshot: EditableElementSnapshot | null;
+  readonly historyStatus: EditHistoryStatus;
+  readonly activeTab: InspectTab;
   readonly isPicking: boolean;
   readonly isDark: boolean;
+  readonly onTabChange: (tab: InspectTab) => void;
   readonly onTogglePicker: () => void;
   readonly onSelectNode: (nodeId: string) => void;
   readonly onToggleHide: (nodeId: string) => void;
   readonly onRestoreHidden: () => void;
+  readonly onApplyStyle: (
+    property: string,
+    rawValue: string,
+    groupKey?: string,
+  ) => ValidationResult;
+  readonly onResetStyleProperty: (property: string) => void;
+  readonly onUndo: () => void;
+  readonly onRedo: () => void;
+  readonly onResetElement: () => void;
+  readonly onResetPage: () => void;
 }
-
-type InspectTab = 'overview' | 'computed' | 'declared';
 
 export function InspectPanel({
   inspection,
+  editableSnapshot,
+  historyStatus,
+  activeTab,
   isPicking,
   isDark,
+  onTabChange,
   onTogglePicker,
   onSelectNode,
   onToggleHide,
   onRestoreHidden,
+  onApplyStyle,
+  onResetStyleProperty,
+  onUndo,
+  onRedo,
+  onResetElement,
+  onResetPage,
 }: InspectPanelProps) {
-  const [tab, setTab] = useState<InspectTab>('overview');
   const [cssFilter, setCssFilter] = useState('');
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -114,10 +144,26 @@ export function InspectPanel({
       </div>
 
       {!inspection ? (
-        <p className={`mt-2.5 text-[11px] ${muted}`}>
-          Hover any page element and click to inspect its DOM hierarchy, box model, computed CSS,
-          and matched stylesheet rules. Press <kbd className="font-mono">Esc</kbd> to exit picker.
-        </p>
+        <div className="mt-2 space-y-2">
+          {activeTab === 'edit' && (
+            <EditHistoryBar
+              status={historyStatus}
+              isDark={isDark}
+              selectedNodeId={null}
+              selectedElementModifiedCount={0}
+              onUndo={onUndo}
+              onRedo={onRedo}
+              onResetElement={onResetElement}
+              onResetPage={onResetPage}
+            />
+          )}
+          <p className={`text-[11px] ${muted}`}>
+            {activeTab === 'edit'
+              ? 'Hover any page element and click to edit its colors, typography, spacing, border, shadow, and opacity.'
+              : 'Hover any page element and click to inspect its DOM hierarchy, box model, computed CSS, and matched stylesheet rules.'}{' '}
+            Press <kbd className="font-mono">Esc</kbd> to exit picker.
+          </p>
+        </div>
       ) : (
         <div className="mt-2 space-y-2">
           {/* Breadcrumbs */}
@@ -206,21 +252,27 @@ export function InspectPanel({
           </div>
 
           {/* Sub-tabs */}
-          <div className="flex gap-1">
+          <div className="flex flex-wrap gap-1">
             {(
               [
                 ['overview', 'DOM & Box'],
                 ['computed', 'Computed CSS'],
                 ['declared', `Declared (${inspection.css.declaredRules.length})`],
+                [
+                  'edit',
+                  editableSnapshot && editableSnapshot.modifiedStyleCount > 0
+                    ? `Visual Edit (${editableSnapshot.modifiedStyleCount})`
+                    : 'Visual Edit',
+                ],
               ] as const
             ).map(([id, label]) => (
               <button
                 key={id}
                 type="button"
                 data-testid={`wis-inspect-tab-${id}`}
-                onClick={() => setTab(id)}
+                onClick={() => onTabChange(id)}
                 className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
-                  tab === id ? 'border-violet-500/70 bg-violet-500/20 text-violet-300' : btn
+                  activeTab === id ? 'border-violet-500/70 bg-violet-500/20 text-violet-300' : btn
                 }`}
               >
                 {label}
@@ -229,7 +281,11 @@ export function InspectPanel({
           </div>
 
           {/* Tab Content */}
-          <div className="max-h-[250px] space-y-2 overflow-y-auto pr-1">
+          <div
+            className={
+              activeTab === 'edit' ? 'space-y-2' : 'max-h-[250px] space-y-2 overflow-y-auto pr-1'
+            }
+          >
             {inspection.limitations.length > 0 && (
               <div
                 data-testid="wis-inspect-limitations"
@@ -239,7 +295,7 @@ export function InspectPanel({
               </div>
             )}
 
-            {tab === 'overview' && (
+            {activeTab === 'overview' && (
               <div className="space-y-2">
                 {/* Box Model summary */}
                 <div className="rounded border border-zinc-700/50 p-2 font-mono text-[10px]">
@@ -303,7 +359,7 @@ export function InspectPanel({
               </div>
             )}
 
-            {tab === 'computed' && (
+            {activeTab === 'computed' && (
               <div className="space-y-1.5">
                 <input
                   type="text"
@@ -356,7 +412,7 @@ export function InspectPanel({
               </div>
             )}
 
-            {tab === 'declared' && (
+            {activeTab === 'declared' && (
               <div className="space-y-1.5">
                 {inspection.css.declaredRules.length === 0 ? (
                   <p className={muted}>No accessible declared rules matched this element.</p>
@@ -392,6 +448,20 @@ export function InspectPanel({
                   ))
                 )}
               </div>
+            )}
+            {activeTab === 'edit' && editableSnapshot && (
+              <VisualEditorPanel
+                key={editableSnapshot.nodeId}
+                snapshot={editableSnapshot}
+                historyStatus={historyStatus}
+                isDark={isDark}
+                onApplyStyle={onApplyStyle}
+                onResetProperty={onResetStyleProperty}
+                onUndo={onUndo}
+                onRedo={onRedo}
+                onResetElement={onResetElement}
+                onResetPage={onResetPage}
+              />
             )}
           </div>
         </div>

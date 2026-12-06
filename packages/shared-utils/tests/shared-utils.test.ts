@@ -23,7 +23,7 @@ describe('TOOL_REGISTRY', () => {
     expect(ids.size).toBe(21);
 
     for (const tool of TOOL_REGISTRY) {
-      if (tool.plannedPhase === 2) {
+      if (tool.plannedPhase === 2 || tool.id === 'edit-text') {
         expect(tool.status).toBe('ready');
       } else {
         expect(tool.status).toBe('planned');

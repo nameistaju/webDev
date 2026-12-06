@@ -49,6 +49,7 @@ export interface InspectionServicePort {
   highlightLayoutContainer(container: LayoutContainerInfo | null, showAll?: boolean): void;
   subscribeOverlay(listener: InspectionStateListener): () => void;
   refreshGeometry(): void;
+  getRegistry(): DomNodeRegistry;
   destroy(): void;
 }
 
@@ -301,6 +302,9 @@ export function createInspectionService(
     },
     refreshGeometry() {
       performGeometryUpdate();
+    },
+    getRegistry() {
+      return registry;
     },
     destroy() {
       if (destroyed) return;

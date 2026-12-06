@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 — Phase 3: Visual Editing Engine (2026-12-07)
+
+- Added shared live-editing contracts in `packages/shared-types/src/editing.ts` and updated `edit-text` to `ready` in `packages/shared-utils/src/registry.ts`.
+- Implemented `extension/src/modules/editing-engine`: `edit-validation` (unit/color/gradient/enum/XSS-token validation), `edit-session` (per-element inline baseline & text-node original tracking), `edit-history` (command-pattern undo/redo stack with 650ms interaction grouping & no-op collapsing), `text-editor` (nested text-node editing preserving child elements & blocking unsafe elements), `style-editor` (`!important` priority preservation & external site mutation protection), and `createEditManager`.
+- Added `EditHistoryBar`, `EditTextPanel`, and `VisualEditorPanel` (Colors, Typography, Spacing & Dimensions, Appearance tabs + non-conflicting keyboard shortcuts) integrated via `edit-text` tool, `InspectPanel` (`Visual Edit` tab), and the toolbar `Style Editor` header toggle.
+- Added unit tests (`editing.test.ts`) and Playwright Chromium E2E tests (`phase3.spec.ts`).
+
 ## 0.2.0 — Phase 2: Core Website Inspection Engine (2026-12-07)
 
 - Added shared inspection data contracts in `packages/shared-types/src/inspection.ts`.

@@ -73,9 +73,9 @@ export function useDrag({ initialPosition, onCommitPosition }: UseDragOptions) {
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
-      if (rect && rect.width > 0 && rect.height > 0) {
+    const observer = new ResizeObserver(() => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
         setContainerSize({ width: rect.width, height: rect.height });
       }
     });

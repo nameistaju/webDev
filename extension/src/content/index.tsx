@@ -1,5 +1,6 @@
 import { isContentCommand, type ContentPingAck, type StudioStateSnapshot } from '@wis/shared-types';
 import { createRoot, type Root } from 'react-dom/client';
+import { createEditManager, type EditManagerPort } from '../modules/editing-engine/index.js';
 import {
   createInspectionService,
   type InspectionServicePort,
@@ -12,6 +13,7 @@ interface MountedToolbar {
   readonly host: ShadowHostHandle;
   readonly root: Root;
   readonly inspection: InspectionServicePort;
+  readonly editManager: EditManagerPort;
 }
 
 declare global {
@@ -26,6 +28,7 @@ function unmountToolbar(): void {
   if (!activeInstance) return;
   const current = activeInstance;
   activeInstance = null;
+  current.editManager.destroy();
   current.inspection.destroy();
   current.root.unmount();
   current.host.destroy();
@@ -37,8 +40,11 @@ function mountToolbar(snapshot: StudioStateSnapshot): void {
   const root = createRoot(host.mountPoint);
   const bridge = createToolbarBridge();
   const inspection = createInspectionService(document, window);
+  const editManager = createEditManager(inspection.getRegistry(), () => {
+    inspection.refreshGeometry();
+  });
 
-  activeInstance = { host, root, inspection };
+  activeInstance = { host, root, inspection, editManager };
   root.render(
     <>
       <InspectionOverlay service={inspection} />
@@ -46,6 +52,7 @@ function mountToolbar(snapshot: StudioStateSnapshot): void {
         initialSnapshot={snapshot}
         bridge={bridge}
         inspection={inspection}
+        editManager={editManager}
         onRequestClose={() => unmountToolbar()}
       />
     </>,

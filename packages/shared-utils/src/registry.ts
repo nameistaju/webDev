@@ -74,7 +74,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     label: 'Edit Text',
     shortLabel: 'Edit Text',
     group: 'main',
-    status: 'planned',
+    status: 'ready',
     plannedPhase: 3,
     description: 'Edit visible website copy inline with full undo/redo history.',
   },
