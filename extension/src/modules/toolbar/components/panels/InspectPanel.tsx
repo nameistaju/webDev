@@ -1,6 +1,6 @@
 import type { ElementInspection } from '@wis/shared-types';
 import { ChevronRight, Copy, Crosshair, Eye, EyeOff, RotateCcw } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { copyText } from '../../utils/clipboard.js';
 
 interface InspectPanelProps {
@@ -27,6 +27,16 @@ export function InspectPanel({
   const [tab, setTab] = useState<InspectTab>('overview');
   const [cssFilter, setCssFilter] = useState('');
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const surface = isDark ? 'border-zinc-800 bg-zinc-900/80' : 'border-zinc-200 bg-zinc-50';
   const muted = isDark ? 'text-zinc-400' : 'text-zinc-600';
@@ -35,15 +45,19 @@ export function InspectPanel({
     : 'border-zinc-300 bg-white text-zinc-800 hover:border-violet-500/60 hover:bg-zinc-100';
 
   const notifyCopy = async (label: string, value: string) => {
-    const ok = await copyText(value);
+    const ok = await copyText(value, panelRef.current?.getRootNode());
     if (ok) {
       setCopiedLabel(label);
-      window.setTimeout(() => setCopiedLabel(null), 1500);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopiedLabel(null), 1500);
     }
   };
 
   return (
     <div
+      ref={panelRef}
       data-testid="wis-panel-inspect"
       className={`mt-2 rounded-lg border p-2.5 text-[11px] ${surface}`}
     >

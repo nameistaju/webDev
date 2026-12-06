@@ -1,6 +1,6 @@
 import type { ColorEntry, ColorExtractionResult } from '@wis/shared-types';
 import { RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { copyText } from '../../utils/clipboard.js';
 
 interface ColorsPanelProps {
@@ -14,6 +14,16 @@ type CopyMode = 'hex' | 'rgb' | 'hsl';
 export function ColorsPanel({ data, isDark, onRescan }: ColorsPanelProps) {
   const [format, setFormat] = useState<CopyMode>('hex');
   const [copied, setCopied] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const surface = isDark ? 'border-zinc-800 bg-zinc-900/80' : 'border-zinc-200 bg-zinc-50';
   const muted = isDark ? 'text-zinc-400' : 'text-zinc-600';
@@ -24,14 +34,18 @@ export function ColorsPanel({ data, isDark, onRescan }: ColorsPanelProps) {
   const getFormatted = (entry: ColorEntry): string => entry[format];
 
   const handleCopy = async (value: string) => {
-    if (await copyText(value)) {
+    if (await copyText(value, panelRef.current?.getRootNode())) {
       setCopied(value);
-      window.setTimeout(() => setCopied(null), 1500);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopied(null), 1500);
     }
   };
 
   return (
     <div
+      ref={panelRef}
       data-testid="wis-panel-colors"
       className={`mt-2 rounded-lg border p-2.5 text-[11px] ${surface}`}
     >

@@ -33,7 +33,7 @@ export function escapeCssIdentifier(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]/g, (ch) => `\\${ch}`);
 }
 
-export function buildCssSelector(element: Element): string {
+export function buildCssSelector(element: Element, verifyUniqueId: boolean = true): string {
   const parts: string[] = [];
   let current: Element | null = element;
 
@@ -43,6 +43,10 @@ export function buildCssSelector(element: Element): string {
 
     if (current.id) {
       const idSelector = `#${escapeCssIdentifier(current.id)}`;
+      if (!verifyUniqueId) {
+        parts.unshift(idSelector);
+        break;
+      }
       if (
         (root instanceof Document || root instanceof ShadowRoot) &&
         root.querySelectorAll(idSelector).length === 1
@@ -76,33 +80,39 @@ export function buildCssSelector(element: Element): string {
   return parts.join(' > ');
 }
 
-export function buildXPath(element: Element): string {
+export function buildXPath(element: Element, topDocument?: Document): string {
   if (isInShadowRoot(element)) {
     return `/*[shadow-dom]/${buildCssSelector(element)}`;
   }
+
+  const inIframe = topDocument ? element.ownerDocument !== topDocument : false;
+  const prefix = inIframe ? '/*[iframe]' : '';
 
   if (
     element.id &&
     element.ownerDocument.querySelectorAll(`#${escapeCssIdentifier(element.id)}`).length === 1
   ) {
-    return `//*[@id="${element.id.replace(/"/g, '\\"')}"]`;
+    return `${prefix}//*[@id="${element.id.replace(/"/g, '\\"')}"]`;
   }
 
   const segments: string[] = [];
   let current: Element | null = element;
   while (current) {
     const tag = current.tagName.toLowerCase();
+    const isHtmlNs = current.namespaceURI === 'http://www.w3.org/1999/xhtml';
+    const nodeTest = isHtmlNs ? tag : `*[local-name()='${tag}']`;
+
     const parentEl: Element | null = current.parentElement;
     if (!parentEl) {
-      segments.unshift(`/${tag}`);
+      segments.unshift(`/${nodeTest}`);
       break;
     }
     const siblings = Array.from(parentEl.children).filter((s) => s.tagName === current?.tagName);
     const index = siblings.length > 1 ? `[${siblings.indexOf(current) + 1}]` : '';
-    segments.unshift(`/${tag}${index}`);
+    segments.unshift(`/${nodeTest}${index}`);
     current = parentEl;
   }
-  return segments.join('');
+  return `${prefix}${segments.join('')}`;
 }
 
 export function getParentAcrossBoundaries(element: Element): Element | null {

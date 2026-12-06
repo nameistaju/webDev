@@ -104,6 +104,7 @@ export function scanAccessibleDom(
       } else {
         crossOriginIframes += 1;
       }
+      return;
     }
 
     for (const child of Array.from(element.children)) {
@@ -148,37 +149,42 @@ export function elementFromPointDeep(
   let localX = clientX;
   let localY = clientY;
   let current: Element | null = topDocument.elementFromPoint(localX, localY);
+  const visited = new Set<Element>();
 
   while (current) {
+    if (visited.has(current)) break;
+    visited.add(current);
+
     if (isExtensionOwnElement(current)) {
       return null;
     }
 
     if (current.shadowRoot) {
       const inner = current.shadowRoot.elementFromPoint(localX, localY);
-      if (inner && inner !== current) {
+      if (inner && inner !== current && !visited.has(inner)) {
         current = inner;
         continue;
       }
     }
 
     if (current instanceof HTMLIFrameElement) {
+      let frameDoc: Document | null;
       try {
-        const frameDoc = current.contentDocument;
-        if (frameDoc) {
-          const rect = current.getBoundingClientRect();
-          localX -= rect.left;
-          localY -= rect.top;
-          const inner = frameDoc.elementFromPoint(localX, localY);
-          if (inner) {
-            current = inner;
-            continue;
-          }
-        }
+        frameDoc = current.contentDocument;
       } catch {
-        // Cross-origin iframe: return the <iframe> element itself cleanly.
-        return current;
+        frameDoc = null;
       }
+      if (frameDoc) {
+        const rect = current.getBoundingClientRect();
+        localX -= rect.left;
+        localY -= rect.top;
+        const inner = frameDoc.elementFromPoint(localX, localY);
+        if (inner && !visited.has(inner)) {
+          current = inner;
+          continue;
+        }
+      }
+      return current;
     }
 
     break;

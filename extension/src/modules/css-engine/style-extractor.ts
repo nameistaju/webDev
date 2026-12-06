@@ -172,38 +172,43 @@ function readRuleDeclarations(style: CSSStyleDeclaration): Record<string, string
   return decls;
 }
 
+function walkStyleRules(rules: CSSRuleList, onStyleRule: (rule: CSSStyleRule) => void): void {
+  for (const rule of Array.from(rules)) {
+    if (rule instanceof CSSStyleRule) {
+      onStyleRule(rule);
+    } else if ('cssRules' in rule) {
+      try {
+        walkStyleRules((rule as CSSGroupingRule).cssRules, onStyleRule);
+      } catch {
+        // Ignore unreadable nested rules.
+      }
+    }
+  }
+}
+
 function collectMatchingRulesFromList(
   rules: CSSRuleList,
   element: Element,
   sourceLabel: string,
   matches: DeclaredRuleMatch[],
 ): void {
-  for (const rule of Array.from(rules)) {
-    if (rule instanceof CSSStyleRule) {
-      try {
-        if (element.matches(rule.selectorText)) {
-          const declarations = readRuleDeclarations(rule.style);
-          if (Object.keys(declarations).length > 0) {
-            matches.push({
-              selector: rule.selectorText,
-              source: sourceLabel,
-              origin: 'stylesheet',
-              declarations,
-            });
-          }
+  walkStyleRules(rules, (rule) => {
+    try {
+      if (element.matches(rule.selectorText)) {
+        const declarations = readRuleDeclarations(rule.style);
+        if (Object.keys(declarations).length > 0) {
+          matches.push({
+            selector: rule.selectorText,
+            source: sourceLabel,
+            origin: 'stylesheet',
+            declarations,
+          });
         }
-      } catch {
-        // Ignore selectors invalid for .matches() (e.g. pseudo-elements).
       }
-    } else if ('cssRules' in rule) {
-      try {
-        const nested = (rule as CSSGroupingRule).cssRules;
-        collectMatchingRulesFromList(nested, element, sourceLabel, matches);
-      } catch {
-        // Ignore unreadable nested rules.
-      }
+    } catch {
+      // Ignore selectors invalid for .matches() (e.g. pseudo-elements).
     }
-  }
+  });
 }
 
 export function extractCategorizedCss(element: Element): CategorizedCss {
@@ -295,21 +300,14 @@ export function extractCssCustomProperties(documents: readonly Document[]): {
     const rootComputed = doc.documentElement ? getComputedStyle(doc.documentElement) : undefined;
     for (const sheet of Array.from(doc.styleSheets)) {
       try {
-        for (const rule of Array.from(sheet.cssRules)) {
-          if (rule instanceof CSSStyleRule) {
-            for (let i = 0; i < rule.style.length; i += 1) {
-              const prop = rule.style.item(i);
-              if (prop.startsWith('--')) {
-                recordProp(
-                  prop,
-                  rule.style.getPropertyValue(prop),
-                  rule.selectorText,
-                  rootComputed,
-                );
-              }
+        walkStyleRules(sheet.cssRules, (rule) => {
+          for (let i = 0; i < rule.style.length; i += 1) {
+            const prop = rule.style.item(i);
+            if (prop.startsWith('--')) {
+              recordProp(prop, rule.style.getPropertyValue(prop), rule.selectorText, rootComputed);
             }
           }
-        }
+        });
       } catch {
         if (sheet.href) inaccessible.push(sheet.href);
       }

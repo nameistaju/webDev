@@ -24,7 +24,7 @@ function recordColor(
   buckets: Map<string, MutableColorBucket>,
   color: ParsedColor | null,
   role: ColorRole,
-  selector: string,
+  getSelector: () => string,
 ): void {
   if (!color || color.a === 0) return;
   const existing = buckets.get(color.hex);
@@ -32,7 +32,7 @@ function recordColor(
     existing.roles.add(role);
     existing.count += 1;
     if (existing.sampleSelectors.size < 4) {
-      existing.sampleSelectors.add(selector);
+      existing.sampleSelectors.add(getSelector());
     }
     return;
   }
@@ -40,7 +40,7 @@ function recordColor(
     color,
     roles: new Set([role]),
     count: 1,
-    sampleSelectors: new Set([selector]),
+    sampleSelectors: new Set([getSelector()]),
   });
 }
 
@@ -52,10 +52,16 @@ export function extractPageColors(topDocument: Document): ColorExtractionResult 
   for (const { element } of traversal.nodes) {
     const computed = getComputedStyle(element);
     if (computed.display === 'none') continue;
-    const selector = buildCssSelector(element);
+    let cachedSelector: string | null = null;
+    const getSelector = () => {
+      if (cachedSelector === null) {
+        cachedSelector = buildCssSelector(element, false);
+      }
+      return cachedSelector;
+    };
 
-    recordColor(buckets, parseCssColor(computed.color), 'text', selector);
-    recordColor(buckets, parseCssColor(computed.backgroundColor), 'background', selector);
+    recordColor(buckets, parseCssColor(computed.color), 'text', getSelector);
+    recordColor(buckets, parseCssColor(computed.backgroundColor), 'background', getSelector);
 
     const borderSides: Array<[string, string, string]> = [
       [computed.borderTopWidth, computed.borderTopStyle, computed.borderTopColor],
@@ -65,13 +71,13 @@ export function extractPageColors(topDocument: Document): ColorExtractionResult 
     ];
     for (const [width, style, borderColor] of borderSides) {
       if (style !== 'none' && Number.parseFloat(width) > 0) {
-        recordColor(buckets, parseCssColor(borderColor), 'border', selector);
+        recordColor(buckets, parseCssColor(borderColor), 'border', getSelector);
       }
     }
 
     if (element instanceof SVGElement) {
-      recordColor(buckets, parseCssColor(computed.fill), 'svg', selector);
-      recordColor(buckets, parseCssColor(computed.stroke), 'svg', selector);
+      recordColor(buckets, parseCssColor(computed.fill), 'svg', getSelector);
+      recordColor(buckets, parseCssColor(computed.stroke), 'svg', getSelector);
     }
 
     const bgImage = computed.backgroundImage;
@@ -84,7 +90,7 @@ export function extractPageColors(topDocument: Document): ColorExtractionResult 
           gradientMap.set(gradient, { property: 'background-image', count: 1 });
         }
         for (const tokenColor of extractColorTokens(gradient)) {
-          recordColor(buckets, tokenColor, 'background', selector);
+          recordColor(buckets, tokenColor, 'background', getSelector);
         }
       }
     }

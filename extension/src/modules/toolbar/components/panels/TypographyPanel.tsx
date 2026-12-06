@@ -1,6 +1,6 @@
 import type { TypographyExtractionResult } from '@wis/shared-types';
 import { RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { copyText } from '../../utils/clipboard.js';
 
 interface TypographyPanelProps {
@@ -11,6 +11,16 @@ interface TypographyPanelProps {
 
 export function TypographyPanel({ data, isDark, onRescan }: TypographyPanelProps) {
   const [copied, setCopied] = useState(false);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const surface = isDark ? 'border-zinc-800 bg-zinc-900/80' : 'border-zinc-200 bg-zinc-50';
   const muted = isDark ? 'text-zinc-400' : 'text-zinc-600';
@@ -19,14 +29,18 @@ export function TypographyPanel({ data, isDark, onRescan }: TypographyPanelProps
     : 'border-zinc-300 bg-white text-zinc-800 hover:border-violet-500/60';
 
   const copyCss = async (text: string) => {
-    if (await copyText(text)) {
+    if (await copyText(text, panelRef.current?.getRootNode())) {
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
     }
   };
 
   return (
     <div
+      ref={panelRef}
       data-testid="wis-panel-fonts"
       className={`mt-2 rounded-lg border p-2.5 text-[11px] ${surface}`}
     >

@@ -47,7 +47,7 @@ export function buildDomTreeSnapshot(
       tagName,
       elementId: entry.element.id || null,
       classes: getElementClasses(entry.element),
-      selector: buildCssSelector(entry.element),
+      selector: buildCssSelector(entry.element, false),
       textPreview: getDirectTextPreview(entry.element),
       depth: entry.depth,
       childIds: [],

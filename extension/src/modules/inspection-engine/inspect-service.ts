@@ -135,7 +135,7 @@ export function inspectElementDetails(
     elementId: element.id || null,
     classes: getElementClasses(element),
     selector: buildCssSelector(element),
-    xpath: buildXPath(element),
+    xpath: buildXPath(element, topDocument),
     outerHTML,
     outerHTMLPreview,
     rect,

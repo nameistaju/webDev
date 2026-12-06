@@ -1,13 +1,23 @@
+interface TrackedVisibility {
+  readonly prevValue: string;
+  readonly prevPriority: string;
+  readonly appliedValue: string;
+  readonly appliedPriority: string;
+}
+
 export class VisibilityManager {
-  private readonly originals = new Map<
-    Element,
-    { readonly value: string; readonly priority: string }
-  >();
+  private readonly tracked = new Map<Element, TrackedVisibility>();
+
+  private pruneDisconnected(): void {
+    for (const el of Array.from(this.tracked.keys())) {
+      if (!el.isConnected) {
+        this.tracked.delete(el);
+      }
+    }
+  }
 
   isHidden(element: Element): boolean {
-    if (this.originals.has(element)) {
-      return true;
-    }
+    if (!element.isConnected) return false;
     if (element instanceof HTMLElement || element instanceof SVGElement) {
       return getComputedStyle(element).visibility === 'hidden';
     }
@@ -15,11 +25,14 @@ export class VisibilityManager {
   }
 
   hide(element: Element): void {
+    if (!element.isConnected) return;
     if (!(element instanceof HTMLElement || element instanceof SVGElement)) return;
-    if (!this.originals.has(element)) {
-      this.originals.set(element, {
-        value: element.style.getPropertyValue('visibility'),
-        priority: element.style.getPropertyPriority('visibility'),
+    if (!this.tracked.has(element)) {
+      this.tracked.set(element, {
+        prevValue: element.style.getPropertyValue('visibility'),
+        prevPriority: element.style.getPropertyPriority('visibility'),
+        appliedValue: 'hidden',
+        appliedPriority: 'important',
       });
     }
     element.style.setProperty('visibility', 'hidden', 'important');
@@ -27,34 +40,64 @@ export class VisibilityManager {
 
   show(element: Element): void {
     if (!(element instanceof HTMLElement || element instanceof SVGElement)) return;
-    const prev = this.originals.get(element);
-    if (prev) {
-      if (prev.value) {
-        element.style.setProperty('visibility', prev.value, prev.priority);
+    const entry = this.tracked.get(element);
+    if (!element.isConnected) {
+      this.tracked.delete(element);
+      return;
+    }
+
+    if (entry) {
+      this.tracked.delete(element);
+      // Do not overwrite if the host website modified inline visibility itself while hidden/shown.
+      const currentVal = element.style.getPropertyValue('visibility');
+      const currentPrio = element.style.getPropertyPriority('visibility');
+      if (currentVal !== entry.appliedValue || currentPrio !== entry.appliedPriority) {
+        return;
+      }
+
+      if (entry.prevValue) {
+        element.style.setProperty('visibility', entry.prevValue, entry.prevPriority);
       } else {
         element.style.removeProperty('visibility');
       }
-      this.originals.delete(element);
       return;
     }
+
+    // Element was hidden by page CSS (not yet tracked): temporarily force visible and track for clean restore.
     if (getComputedStyle(element).visibility === 'hidden') {
-      element.style.setProperty('visibility', 'visible');
+      this.tracked.set(element, {
+        prevValue: element.style.getPropertyValue('visibility'),
+        prevPriority: element.style.getPropertyPriority('visibility'),
+        appliedValue: 'visible',
+        appliedPriority: 'important',
+      });
+      element.style.setProperty('visibility', 'visible', 'important');
     }
   }
 
   toggle(element: Element): boolean {
-    if (this.originals.has(element)) {
+    this.pruneDisconnected();
+    if (!element.isConnected) return false;
+
+    const entry = this.tracked.get(element);
+    if (entry) {
       this.show(element);
-      return false;
+      return this.isHidden(element);
     }
+
+    if (this.isHidden(element)) {
+      this.show(element);
+      return this.isHidden(element);
+    }
+
     this.hide(element);
     return true;
   }
 
   restoreAll(): void {
-    for (const element of Array.from(this.originals.keys())) {
+    for (const element of Array.from(this.tracked.keys())) {
       this.show(element);
     }
-    this.originals.clear();
+    this.tracked.clear();
   }
 }

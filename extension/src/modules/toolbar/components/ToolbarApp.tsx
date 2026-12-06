@@ -93,9 +93,7 @@ export function ToolbarApp({
     return inspection.subscribeOverlay((overlay) => {
       setPickerMode(inspection.getPickerMode());
       setSelectedInspection(inspection.getSelectedInspection());
-      if (overlay.measurement) {
-        setMeasurementData(overlay.measurement);
-      }
+      setMeasurementData(overlay.measurement ?? { primary: null, target: null, distance: null });
     });
   }, [inspection]);
 
