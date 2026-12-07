@@ -308,4 +308,75 @@ describe('ToolbarApp', () => {
     expect(scanSpy.mock.calls.every((args) => !args[0]?.forceRefresh)).toBe(true);
     document.body.innerHTML = '';
   });
+
+  it('activates Capture, Responsive, and Visual Diff tools with interactive panels', async () => {
+    const captureDataUrl = 'data:image/png;base64,AAAA';
+    const baseBridge = createMockBridge();
+    const mockBridge: ToolbarBridge = {
+      ...baseBridge,
+      captureVisibleTab: vi.fn(() => Promise.resolve(captureDataUrl)),
+      getResponsivePresets: vi.fn(() =>
+        Promise.resolve([
+          {
+            id: 'iphone-14',
+            name: 'Mobile M',
+            width: 390,
+            height: 844,
+            category: 'mobile' as const,
+            builtIn: true,
+          },
+          {
+            id: 'desktop-1440',
+            name: 'Desktop',
+            width: 1440,
+            height: 900,
+            category: 'desktop' as const,
+            builtIn: true,
+          },
+        ]),
+      ),
+      setResponsivePresets: vi.fn((presets) => Promise.resolve(presets)),
+      listCaptureStorage: vi.fn(() =>
+        Promise.resolve({
+          captures: [],
+          comparisons: [],
+          quota: {
+            captureCount: 0,
+            comparisonCount: 0,
+            totalBytes: 0,
+            limits: { maxCaptures: 24, maxComparisons: 12, maxTotalBytes: 40 * 1024 * 1024 },
+          },
+        }),
+      ),
+    };
+
+    const host = mountToolbar(mockBridge);
+
+    // Capture tool panel renders mode switcher & action controls
+    await clickAndFlush(byTestId(host, 'wis-tool-capture'));
+    expect(byTestId(host, 'wis-capture-panel')).toBeTruthy();
+    expect(byTestId(host, 'wis-capture-mode-visible')).toBeTruthy();
+    expect(byTestId(host, 'wis-capture-mode-full-page')).toBeTruthy();
+    expect(byTestId(host, 'wis-capture-mode-region')).toBeTruthy();
+
+    // Responsive tool panel renders simulated vs real mode toggle & presets
+    await clickAndFlush(byTestId(host, 'wis-tool-responsive'));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(byTestId(host, 'wis-responsive-panel')).toBeTruthy();
+    expect(byTestId(host, 'wis-resp-mode-simulated')).toBeTruthy();
+    expect(byTestId(host, 'wis-resp-mode-real')).toBeTruthy();
+    expect(byTestId(host, 'wis-resp-preset-iphone-14')).toBeTruthy();
+
+    // More tools -> Visual Diff panel renders comparison modes and dual slots
+    await clickAndFlush(byTestId(host, 'wis-more-toggle'));
+    await clickAndFlush(byTestId(host, 'wis-tool-visual-diff'));
+    expect(byTestId(host, 'wis-visual-diff-panel')).toBeTruthy();
+    expect(byTestId(host, 'wis-diff-mode-side-by-side')).toBeTruthy();
+    expect(byTestId(host, 'wis-diff-mode-overlay')).toBeTruthy();
+    expect(byTestId(host, 'wis-diff-mode-diff')).toBeTruthy();
+    expect(byTestId(host, 'wis-diff-mode-split')).toBeTruthy();
+  });
 });

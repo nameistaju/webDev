@@ -1,6 +1,8 @@
 import type {
   AssetDownloadItemOutcome,
   AssetScanResult,
+  CaptureArtifact,
+  CaptureOptions,
   ColorExtractionResult,
   DesignSystemSnapshot,
   DomTreeSnapshot,
@@ -12,8 +14,18 @@ import type {
   LayoutScanResult,
   MeasurementSnapshot,
   RectBox,
+  ResponsiveAuditResult,
+  ResponsivePreset,
+  StoredCaptureRecord,
   TypographyExtractionResult,
 } from '@wis/shared-types';
+import {
+  downloadDataUrlFile,
+  executePageCapture,
+  exportCapturesZip,
+  type CaptureExecutionHooks,
+} from '../capture-engine/index.js';
+import { buildStaticSimulationHtml, runResponsiveLayoutAudit } from '../responsive-engine/index.js';
 import {
   DomNodeRegistry,
   ElementSelectionService,
@@ -93,6 +105,21 @@ export interface InspectionServicePort {
   exportDesignSystemCss(snapshot: DesignSystemSnapshot): boolean;
   exportDesignSystemJson(snapshot: DesignSystemSnapshot): boolean;
   exportDesignMarkdown(snapshot: DesignSystemSnapshot, markdown: string): boolean;
+  runCapture(
+    options: CaptureOptions,
+    hooks: CaptureExecutionHooks,
+  ): Promise<{ readonly artifact: CaptureArtifact; readonly thumbnailDataUrl: string }>;
+  downloadCapturePng(dataUrl: string, filename: string): boolean;
+  exportCapturesArchive(
+    records: readonly StoredCaptureRecord[],
+    zipFilename?: string,
+  ): Promise<number>;
+  runResponsiveAudit(
+    preset: ResponsivePreset,
+    environmentMode: 'real-tab' | 'simulated-frame',
+  ): ResponsiveAuditResult;
+  buildResponsivePreviewHtml(): string;
+  getViewportDimensions(): { readonly width: number; readonly height: number };
   highlightLayoutContainer(container: LayoutContainerInfo | null, showAll?: boolean): void;
   subscribeOverlay(listener: InspectionStateListener): () => void;
   refreshGeometry(): void;
@@ -468,6 +495,30 @@ export function createInspectionService(
     },
     exportDesignMarkdown(snapshot, markdown) {
       return downloadDesignMarkdownFile(topDocument, snapshot, markdown);
+    },
+    runCapture(options, hooks) {
+      if (destroyed) {
+        return Promise.reject(new Error('Inspection service destroyed'));
+      }
+      return executePageCapture(topDocument, topWindow, options, hooks);
+    },
+    downloadCapturePng(dataUrl, filename) {
+      return downloadDataUrlFile(topDocument, dataUrl, filename);
+    },
+    exportCapturesArchive(records, zipFilename) {
+      return exportCapturesZip(topDocument, records, zipFilename);
+    },
+    runResponsiveAudit(preset, environmentMode) {
+      return runResponsiveLayoutAudit(topDocument, topWindow, preset, environmentMode, registry);
+    },
+    buildResponsivePreviewHtml() {
+      return buildStaticSimulationHtml(topDocument);
+    },
+    getViewportDimensions() {
+      return {
+        width: Math.max(1, Math.round(topWindow.innerWidth)),
+        height: Math.max(1, Math.round(topWindow.innerHeight)),
+      };
     },
     highlightLayoutContainer(container, showAll = false) {
       if (destroyed) return;

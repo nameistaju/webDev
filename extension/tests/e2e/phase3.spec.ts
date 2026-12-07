@@ -168,9 +168,11 @@ test.describe('Phase 3 Visual Editing Engine E2E', () => {
       await expect(page.locator('#hero-copy')).toHaveText('Line One\nLine Two');
 
       // Keyboard shortcut inside toolbar (focus enabled Undo button -> Ctrl+Z, then enabled Redo button -> Ctrl+Shift+Z)
+      await expect(page.locator('[data-testid="wis-edit-undo"]')).toBeEnabled();
       await page.locator('[data-testid="wis-edit-undo"]').focus();
       await page.keyboard.press('Control+z');
       await expect(page.locator('#hero-copy')).toHaveText('Original paragraph copy.');
+      await expect(page.locator('[data-testid="wis-edit-redo"]')).toBeEnabled();
       await page.locator('[data-testid="wis-edit-redo"]').focus();
       await page.keyboard.press('Control+Shift+z');
       await expect(page.locator('#hero-copy')).toHaveText('Line One\nLine Two');

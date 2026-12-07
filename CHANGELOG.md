@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 — Phase 6: Capture, Responsive Testing & Visual Comparison (2026-12-07)
+
+- Added Phase 6 data contracts (`packages/shared-types/src/capture.ts`), runtime message routes (`CAPTURE_VISIBLE_TAB`, `WINDOW_BOUNDS_GET`/`SET`, `CAPTURE_STORAGE_*`, `COMPARISON_STORAGE_*`, `RESPONSIVE_PRESETS_*`), default responsive presets, and promoted `capture` (`P`), `responsive` (`R`), and `visual-diff` (`V`) to `ready` in `packages/shared-utils/src/registry.ts`.
+- Implemented extension-origin IndexedDB local storage (`extension/src/background/capture-store.ts` with explicit quota/count limits), background `chrome.tabs.captureVisibleTab` quota-paced capture + `chrome.windows.update` bounds handling (`extension/src/background/index.ts`, `controller.ts`), and typed bridge methods (`extension/src/content/bridge.ts`).
+- Built `extension/src/modules/capture-engine` (visible viewport, scroll-and-stitch with fixed/sticky bar toggle and inner scroll container fallback, DPR-aware region crop, clean host visibility hide/restore, PNG copy/download, and `fflate` ZIP export), `extension/src/modules/responsive-engine` (`@media` breakpoint analyzer, overflow/clipping/touch-target audit, static HTML/CSS simulation snapshot), and `extension/src/modules/visual-comparison-engine` (pure RGBA pixel diffing, bounding boxes, `crop-common` / `pad-max` normalization, local PNG/JPEG upload reader).
+- Added `CaptureRegionOverlay.tsx`, `CapturePanel.tsx`, `ResponsivePanel.tsx`, and `VisualDiffPanel.tsx` into `ToolbarApp.tsx`, plus Vitest unit tests and Playwright Chromium E2E tests (`phase6.spec.ts`).
+
 ## 0.5.0 — Phase 5: Design System Intelligence & Documentation (2026-12-07)
 
 - Added shared design-system extraction and provenance contracts in `packages/shared-types/src/design-system.ts` and promoted `design-system` and `design-md` to `ready` in `packages/shared-utils/src/registry.ts`.

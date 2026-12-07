@@ -1,7 +1,13 @@
-import type { StudioSettings, StudioStateSnapshot, ToolbarUiState } from '@wis/shared-types';
+import type {
+  ResponsivePreset,
+  StudioSettings,
+  StudioStateSnapshot,
+  ToolbarUiState,
+} from '@wis/shared-types';
 import {
   DEFAULT_SETTINGS,
   DEFAULT_TOOLBAR_UI_STATE,
+  sanitizeResponsivePresets,
   sanitizeSettings,
   sanitizeToolbarUiState,
 } from '@wis/shared-utils';
@@ -9,6 +15,7 @@ import {
 export const STORAGE_KEYS = {
   settings: 'wis.settings.v1',
   uiState: 'wis.uiState.v1',
+  responsivePresets: 'wis.responsivePresets.v1',
 } as const;
 
 export interface StoragePort {
@@ -72,4 +79,21 @@ export async function readStudioSnapshot(storage: StoragePort): Promise<StudioSt
   const settings = await readSettings(storage);
   const uiState = await readToolbarUiState(storage, settings);
   return { settings, uiState };
+}
+
+export async function readResponsivePresets(
+  storage: StoragePort,
+): Promise<readonly ResponsivePreset[]> {
+  const result = await storage.get([STORAGE_KEYS.responsivePresets]);
+  const raw = result[STORAGE_KEYS.responsivePresets] as readonly ResponsivePreset[] | undefined;
+  return sanitizeResponsivePresets(raw);
+}
+
+export async function writeResponsivePresets(
+  storage: StoragePort,
+  presets: readonly ResponsivePreset[],
+): Promise<readonly ResponsivePreset[]> {
+  const sanitized = sanitizeResponsivePresets(presets);
+  await storage.set({ [STORAGE_KEYS.responsivePresets]: sanitized });
+  return sanitized;
 }

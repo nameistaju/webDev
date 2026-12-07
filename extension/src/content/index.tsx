@@ -53,6 +53,7 @@ function mountToolbar(snapshot: StudioStateSnapshot): void {
         bridge={bridge}
         inspection={inspection}
         editManager={editManager}
+        onSetHostVisibility={(visible) => host.setVisibility(visible)}
         onRequestClose={() => unmountToolbar()}
       />
     </>,

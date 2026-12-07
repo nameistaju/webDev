@@ -1,5 +1,63 @@
-import type { StudioSettings, StudioStateSnapshot, ToolbarUiState } from '@wis/shared-types';
+import type {
+  CaptureStorageLimits,
+  ResponsivePreset,
+  StudioSettings,
+  StudioStateSnapshot,
+  ToolbarUiState,
+} from '@wis/shared-types';
 import { isToolId } from './registry.js';
+
+export const DEFAULT_CAPTURE_STORAGE_LIMITS: CaptureStorageLimits = {
+  maxCaptures: 24,
+  maxComparisons: 12,
+  maxTotalBytes: 40 * 1024 * 1024,
+};
+
+export const DEFAULT_RESPONSIVE_PRESETS: readonly ResponsivePreset[] = [
+  {
+    id: 'mobile-se',
+    name: 'Mobile SE',
+    width: 320,
+    height: 568,
+    category: 'mobile',
+    builtIn: true,
+  },
+  {
+    id: 'iphone-mini',
+    name: 'Mobile S',
+    width: 375,
+    height: 812,
+    category: 'mobile',
+    builtIn: true,
+  },
+  { id: 'iphone-14', name: 'Mobile M', width: 390, height: 844, category: 'mobile', builtIn: true },
+  { id: 'mobile-lg', name: 'Mobile L', width: 430, height: 932, category: 'mobile', builtIn: true },
+  { id: 'tablet-768', name: 'Tablet', width: 768, height: 1024, category: 'tablet', builtIn: true },
+  {
+    id: 'laptop-1366',
+    name: 'Laptop',
+    width: 1366,
+    height: 768,
+    category: 'laptop',
+    builtIn: true,
+  },
+  {
+    id: 'desktop-1440',
+    name: 'Desktop',
+    width: 1440,
+    height: 900,
+    category: 'desktop',
+    builtIn: true,
+  },
+  {
+    id: 'desktop-hd',
+    name: 'Full HD',
+    width: 1920,
+    height: 1080,
+    category: 'desktop',
+    builtIn: true,
+  },
+];
 
 export const DEFAULT_SETTINGS: StudioSettings = {
   theme: 'dark',
@@ -147,4 +205,70 @@ export function sanitizeToolbarUiState(
     workspaceMinimized,
     workspaceMaximized,
   };
+}
+
+function classifyPresetCategory(width: number): ResponsivePreset['category'] {
+  if (width < 640) return 'mobile';
+  if (width < 1024) return 'tablet';
+  if (width < 1400) return 'laptop';
+  return 'desktop';
+}
+
+export function sanitizeResponsivePresets(raw: unknown): readonly ResponsivePreset[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return DEFAULT_RESPONSIVE_PRESETS;
+  }
+
+  const seenIds = new Set<string>();
+  const valid: ResponsivePreset[] = [];
+  for (const entry of raw as readonly unknown[]) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const item = entry as Record<string, unknown>;
+    const rawId = item.id;
+    const rawName = item.name;
+    const rawWidth = item.width;
+    const rawHeight = item.height;
+    const rawCategory = item.category;
+    const rawBuiltIn = item.builtIn;
+
+    if (
+      typeof rawId !== 'string' ||
+      !rawId.trim() ||
+      seenIds.has(rawId) ||
+      typeof rawName !== 'string' ||
+      !rawName.trim() ||
+      typeof rawWidth !== 'number' ||
+      typeof rawHeight !== 'number' ||
+      !Number.isFinite(rawWidth) ||
+      !Number.isFinite(rawHeight)
+    ) {
+      continue;
+    }
+
+    const id = rawId.trim();
+    const width = Math.max(240, Math.min(3840, Math.round(rawWidth)));
+    const height = Math.max(240, Math.min(3840, Math.round(rawHeight)));
+    const builtIn = Boolean(rawBuiltIn);
+    const category =
+      builtIn &&
+      (rawCategory === 'mobile' ||
+        rawCategory === 'tablet' ||
+        rawCategory === 'laptop' ||
+        rawCategory === 'desktop' ||
+        rawCategory === 'custom')
+        ? rawCategory
+        : classifyPresetCategory(width);
+
+    seenIds.add(id);
+    valid.push({
+      id,
+      name: rawName.trim().slice(0, 48),
+      width,
+      height,
+      category,
+      builtIn,
+    });
+  }
+
+  return valid.length > 0 ? valid.slice(0, 24) : DEFAULT_RESPONSIVE_PRESETS;
 }

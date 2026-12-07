@@ -95,3 +95,13 @@
      3. Complex CSS page (`html { transform: scale(1) }`, `z-index: 999999` sticky header, open `<dialog>` modal — verify Top-Layer toolbar stays above and clickable)
      4. Responsive page (`375x812` mobile viewport — verify toolbar clamps inside viewport and remains usable)
 3. Run full quality gates: `typecheck`, `lint`, `format:check`, `test`, `build`, `e2e`.
+
+---
+
+## 5. Delivered Milestones Summary (Phases 2–6)
+
+- **Phase 2 (Inspection Engine):** `Inspect`, `Colors`, `Fonts`, `Measure`, `DOM Layers`, `Flex & Grid` + Shadow DOM & same-origin iframe inspection overlays.
+- **Phase 3 (Visual Editing):** `Edit Text` inline text-node editor + `Visual Edit` panel with typed validation and undo/redo history stack.
+- **Phase 4 (Asset Intelligence):** 9-category asset extractor (`Assets`), `MAIN`-world conservative 3D runtime probe, isolated Three.js glTF/GLB previewer, CSV/JSON/ZIP + 3D dependency ZIP exports.
+- **Phase 5 (Design System Intelligence):** Single-pass rAF-batched `Design System` token extractor (4-tier provenance) and 10-section `Design MD` documentation + `.css`/`.json`/`.md` exports.
+- **Phase 6 (Capture, Responsive & Visual Comparison):** `Capture` (visible, full-page scroll-stitch, region crop, extension-origin IndexedDB library, ZIP export), `Responsive` (editable presets, simulated viewport preview frame vs real `chrome.windows.update` resizing, `@media` breakpoints & layout audit), and `Visual Diff` (side-by-side, overlay, pixel diff, split wipe, dimension normalization, diff PNG export & saved comparisons).

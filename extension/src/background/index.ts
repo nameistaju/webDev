@@ -1,9 +1,12 @@
 import type {
+  CaptureImageFormat,
   ContentCommand,
   ContentPingAck,
   ThreeDFrameworkDetection,
   ThreeDRuntimeProbeResult,
+  WindowBoundsInfo,
 } from '@wis/shared-types';
+import { createIndexedDbCaptureStore } from './capture-store.js';
 import {
   handleExtensionMessage,
   toggleToolbarOnTab,
@@ -12,6 +15,82 @@ import {
 } from './controller.js';
 
 const DEFAULT_ACTION_TITLE = 'Toggle Web Inspector Studio';
+const MIN_CAPTURE_INTERVAL_MS = 520;
+const captureStore = createIndexedDbCaptureStore();
+let lastCaptureTimestamp = 0;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function resolveWindowIdForTab(tabId: number | undefined): Promise<number> {
+  if (typeof tabId === 'number') {
+    const tab = await chrome.tabs.get(tabId);
+    if (typeof tab.windowId === 'number') {
+      return tab.windowId;
+    }
+  }
+  const win = await chrome.windows.getCurrent();
+  if (typeof win.id !== 'number') {
+    throw new Error('Unable to resolve active browser window');
+  }
+  return win.id;
+}
+
+async function captureVisibleTabWithBackoff(
+  tabId: number | undefined,
+  format: CaptureImageFormat,
+  quality?: number,
+): Promise<string> {
+  const windowId = await resolveWindowIdForTab(tabId);
+  const options: Parameters<typeof chrome.tabs.captureVisibleTab>[1] =
+    format === 'jpeg'
+      ? { format: 'jpeg', quality: typeof quality === 'number' ? quality : 92 }
+      : { format: 'png' };
+
+  const sinceLast = Date.now() - lastCaptureTimestamp;
+  if (sinceLast < MIN_CAPTURE_INTERVAL_MS) {
+    await sleep(MIN_CAPTURE_INTERVAL_MS - sinceLast);
+  }
+
+  let attempt = 0;
+  while (attempt < 3) {
+    try {
+      const dataUrl = await chrome.tabs.captureVisibleTab(windowId, options);
+      lastCaptureTimestamp = Date.now();
+      return dataUrl;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (msg.includes('activeTab')) {
+        throw new Error(
+          'Tab capture permission expired or was not granted by clicking the toolbar icon. Click the Web Inspector Studio icon on this tab and try again.',
+          { cause: error },
+        );
+      }
+      const isQuotaError =
+        msg.includes('MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND') ||
+        msg.toLowerCase().includes('quota');
+      if (!isQuotaError || attempt === 2) {
+        throw error;
+      }
+      attempt += 1;
+      await sleep(620);
+    }
+  }
+  throw new Error('Visible tab capture failed after quota retries');
+}
+
+function normalizeWindowState(state: string | undefined): WindowBoundsInfo['state'] {
+  switch (state) {
+    case 'minimized':
+    case 'maximized':
+    case 'fullscreen':
+    case 'locked-fullscreen':
+      return state;
+    default:
+      return 'normal';
+  }
+}
 
 function probeHostMainWorld3D(): ThreeDRuntimeProbeResult {
   const detections: ThreeDFrameworkDetection[] = [];
@@ -173,10 +252,11 @@ const chromeAdapter: BackgroundAdapter = {
     get: (keys) => chrome.storage.local.get(keys),
     set: (items) => chrome.storage.local.set(items),
   },
+  captureStore,
   async queryActiveTab(): Promise<TabInfo | undefined> {
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
     const tab = tabs[0];
-    return tab ? { id: tab.id, url: tab.url } : undefined;
+    return tab ? { id: tab.id, url: tab.url, windowId: tab.windowId } : undefined;
   },
   async sendTabCommand(tabId: number, command: ContentCommand): Promise<ContentPingAck | void> {
     return chrome.tabs.sendMessage<ContentCommand, ContentPingAck | void>(tabId, command);
@@ -203,6 +283,55 @@ const chromeAdapter: BackgroundAdapter = {
       func: probeHostMainWorld3D,
     });
     return results[0]?.result ?? null;
+  },
+  captureVisibleTab: captureVisibleTabWithBackoff,
+  async getWindowBounds(tabId: number | undefined): Promise<WindowBoundsInfo> {
+    const windowId = await resolveWindowIdForTab(tabId);
+    const win = await chrome.windows.get(windowId);
+    return {
+      windowId,
+      width: win.width ?? 1280,
+      height: win.height ?? 800,
+      state: normalizeWindowState(win.state),
+    };
+  },
+  async setWindowBounds(
+    tabId: number | undefined,
+    width: number,
+    height: number,
+  ): Promise<WindowBoundsInfo> {
+    const windowId = await resolveWindowIdForTab(tabId);
+    const current = await chrome.windows.get(windowId);
+    const updateWithTimeout = async (
+      updateInfo: Parameters<typeof chrome.windows.update>[1],
+    ): Promise<chrome.windows.Window | null> =>
+      Promise.race([chrome.windows.update(windowId, updateInfo), sleep(2000).then(() => null)]);
+
+    if (current.state === 'maximized' || current.state === 'fullscreen') {
+      await updateWithTimeout({ state: 'normal' });
+    }
+    const updated = await updateWithTimeout({
+      width,
+      height,
+      state: 'normal',
+    });
+    const after = updated ?? (await chrome.windows.get(windowId));
+    const finalWidth = after.width ?? width;
+    const finalHeight = after.height ?? height;
+    const adjustedByBrowser =
+      Math.abs(finalWidth - width) > 2 || Math.abs(finalHeight - height) > 2;
+    return {
+      windowId,
+      width: finalWidth,
+      height: finalHeight,
+      state: normalizeWindowState(after.state),
+      adjustedByBrowser,
+      ...(adjustedByBrowser
+        ? {
+            note: `Chrome adjusted window bounds to ${finalWidth}×${finalHeight} (OS/browser minimum window size or display constraint) when requesting ${width}×${height}.`,
+          }
+        : {}),
+    };
   },
 };
 

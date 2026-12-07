@@ -2,10 +2,16 @@
 
 Local-first Manifest V3 Chrome extension for website inspection, design extraction, visual editing, and cloning.
 
-## Phase 5 Status (Design System Intelligence & Documentation)
+## Phase 6 Status (Capture, Responsive Testing & Visual Comparison)
 
-- **Ready in Phases 1–5:** MV3 service worker shell (`activeTab`, `scripting`, `storage`), direct extension icon toggle (`Alt+Shift+I`), Top-Layer Shadow DOM floating toolbar, reusable inspection engine (`Inspect`, `Colors`, `Fonts`, `Measure`, `DOM Layers`, `Flex & Grid`), live visual editing engine (`Edit Text` + `Visual Edit` panel), Asset Intelligence (`Assets` tool), and **Design System Intelligence & Documentation** (`Design System` + `Design MD`).
-- **Planned Remaining:** `Arrange`, `Swap Font`, `Capture`, `Tech Stack`, `Clone Page` + `local-companion`, `Responsive`, `Accessibility`, `Visual Diff`, `Animations`, `Asset Library`, `AI Slop`.
+- **Ready in Phases 1–6:** MV3 service worker shell (`activeTab`, `scripting`, `storage`), direct extension icon toggle (`Alt+Shift+I`), Top-Layer Shadow DOM floating toolbar, reusable inspection engine (`Inspect`, `Colors`, `Fonts`, `Measure`, `DOM Layers`, `Flex & Grid`), live visual editing engine (`Edit Text` + `Visual Edit` panel), Asset Intelligence (`Assets` tool), Design System Intelligence (`Design System` + `Design MD`), and **Capture / Responsive Testing / Visual Comparison** (`Capture`, `Responsive`, `Visual Diff`).
+- **Planned Remaining:** `Arrange`, `Swap Font`, `Tech Stack`, `Clone Page` + `local-companion`, `Accessibility`, `Animations`, `Asset Library`, `AI Slop`.
+
+### Capture, Responsive & Visual Comparison Coverage & Restrictions
+
+- **Capture Engine:** Supports visible viewport (`visible`), full-page scroll-and-stitch (`full-page` with optional suppression of fixed/sticky elements after slice 0 and primary nested scroller fallback), and drag-marquee region crop (`region`), with clean UI hiding during grabs, cancellation support, PNG download/clipboard copy, extension-origin IndexedDB persistence (`24` captures / `40 MB` cap), rename/delete, and multi-capture ZIP (`fflate`) export. Multi-slice captures pace calls (`~520ms` min interval + retry backoff) for Chrome `captureVisibleTab` quotas and downscale cleanly within `4096×16384` / `42M px` canvas safety bounds.
+- **Responsive Testing:** Distinguishes explicitly between **Simulated Preview Frame** (non-executing static HTML/CSS `srcdoc` snapshot sized to editable mobile/tablet/laptop/desktop presets, single or side-by-side) and **Resize Browser Window** (real `chrome.windows.update` resizing with restore-window action and transparent reporting when Chrome/OS enforces minimum window widths), plus `@media` breakpoint extraction and horizontal overflow / clipped-text / touch-target audits wired to `Inspect`.
+- **Visual Comparison (`Visual Diff`):** Compares Studio captures, IndexedDB library entries, or uploaded PNG/JPEG images in **Side-by-Side**, **Overlay**, **Pixel Diff** (with bounding-box overlays, tolerance slider, changed-pixel metrics, and Diff PNG download), and **Split Wipe** views, handling size mismatches explicitly via `crop-common` or `pad-max` normalization.
 
 ### Asset Intelligence Engine Coverage & Restrictions
 

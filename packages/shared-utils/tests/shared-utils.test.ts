@@ -30,7 +30,10 @@ describe('TOOL_REGISTRY', () => {
         tool.id === 'edit-text' ||
         tool.id === 'assets' ||
         tool.id === 'design-system' ||
-        tool.id === 'design-md'
+        tool.id === 'design-md' ||
+        tool.id === 'capture' ||
+        tool.id === 'responsive' ||
+        tool.id === 'visual-diff'
       ) {
         expect(tool.status).toBe('ready');
       } else {

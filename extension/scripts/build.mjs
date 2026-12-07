@@ -50,8 +50,8 @@ async function prepareStaticAssets() {
   manifest.version = pkg.version;
 
   if (isTest) {
-    // Test builds allow Playwright to script local fixture servers cleanly; production builds stay activeTab-only.
-    manifest.host_permissions = ['http://127.0.0.1/*', 'http://localhost/*'];
+    // Test builds allow Playwright to automate scripting + captureVisibleTab on local fixture servers; production builds stay activeTab-only.
+    manifest.host_permissions = ['http://127.0.0.1/*', 'http://localhost/*', '<all_urls>'];
   }
 
   await writeFile(path.join(distDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);

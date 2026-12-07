@@ -2,6 +2,7 @@ export interface ShadowHostHandle {
   readonly element: HTMLElement;
   readonly shadowRoot: ShadowRoot;
   readonly mountPoint: HTMLDivElement;
+  setVisibility(visible: boolean): void;
   destroy(): void;
 }
 
@@ -85,6 +86,15 @@ export function createShadowHost(cssText: string, openForTesting: boolean): Shad
     element,
     shadowRoot,
     mountPoint,
+    setVisibility(visible: boolean) {
+      if (visible) {
+        element.style.setProperty('visibility', 'visible', 'important');
+        element.style.setProperty('opacity', '1', 'important');
+      } else {
+        element.style.setProperty('visibility', 'hidden', 'important');
+        element.style.setProperty('opacity', '0', 'important');
+      }
+    },
     destroy() {
       observer.disconnect();
       document.removeEventListener('toggle', onToggle, true);
