@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.4.0 — Phase 4: Asset Intelligence Engine (Uncommitted / Pending Review)
+## 0.5.0 — Phase 5: Design System Intelligence & Documentation (2026-12-07)
+
+- Added shared design-system extraction and provenance contracts in `packages/shared-types/src/design-system.ts` and promoted `design-system` and `design-md` to `ready` in `packages/shared-utils/src/registry.ts`.
+- Implemented `extension/src/modules/design-system-engine/*`: single-pass `requestAnimationFrame`-batched DOM/stylesheet extractor (`scanDesignSystem`) with 4-tier provenance (`custom-property`, `declared-stylesheet`, `computed-style`, `inferred`), semantic & non-destructive color system (alpha + gradient separation), declared vs. computed typography hierarchy, conservative spacing/radii/borders/shadows/Flex/Grid analysis, `@media` breakpoints, visual/structural component pattern detection, 10-section **Design MD** Markdown generator, safely escaped `.css` custom-property export, and W3C DTCG `.json` export with `$extensions["com.webinspectorstudio.provenance"]`.
+- Integrated `DesignSystemPanel.tsx` and `DesignMdPanel.tsx` into `ToolbarApp.tsx` sharing one cached `InspectionServicePort` snapshot, plus Vitest (`design-system.test.ts`, `toolbar.test.tsx`) and Playwright Chromium E2E (`phase5.spec.ts`) verification.
+
+## 0.4.0 — Phase 4: Asset Intelligence Engine (2026-12-07)
 
 - Added shared asset intelligence data contracts in `packages/shared-types/src/assets.ts` and promoted `assets` to `ready` in `packages/shared-utils/src/registry.ts`.
 - Implemented modular asset scanner, classifier, URL normalizer, deduplicator, sanitizer/metadata extractor, filter/sorter, ZIP (`fflate` MIT) / JSON / CSV exporter, and **3D Asset Intelligence** (`three-d-detector.ts`, `gltf-parser.ts`, conservative `MAIN`-world `DETECT_3D_RUNTIME` probe via existing `scripting` permission, isolated Three.js@0.187.0 `ThreeDPreviewModal`, and relative-path 3D ZIP package exporter) in `extension/src/modules/inspection-engine/assets/*` & `toolbar/components/panels/*`.

@@ -2,10 +2,10 @@
 
 Local-first Manifest V3 Chrome extension for website inspection, design extraction, visual editing, and cloning.
 
-## Phase 4 Status (Asset Intelligence Engine)
+## Phase 5 Status (Design System Intelligence & Documentation)
 
-- **Ready in Phases 1–4:** MV3 service worker shell (`activeTab`, `scripting`, `storage`), direct extension icon toggle (`Alt+Shift+I`), Top-Layer Shadow DOM floating toolbar, reusable inspection engine (`Inspect`, `Colors`, `Fonts`, `Measure`, `DOM Layers`, `Flex & Grid`), live visual editing engine (`Edit Text` + `Visual Edit` panel), and the **Asset Intelligence Engine** (`Assets` tool).
-- **Planned (Phases 4–5 Remaining):** `Arrange`, `Swap Font`, `Design MD`, `Design System`, `Capture`, `Tech Stack`, `Clone Page` + `local-companion`, `Responsive`, `Accessibility`, `Visual Diff`, `Animations`, `Asset Library`, `AI Slop`.
+- **Ready in Phases 1–5:** MV3 service worker shell (`activeTab`, `scripting`, `storage`), direct extension icon toggle (`Alt+Shift+I`), Top-Layer Shadow DOM floating toolbar, reusable inspection engine (`Inspect`, `Colors`, `Fonts`, `Measure`, `DOM Layers`, `Flex & Grid`), live visual editing engine (`Edit Text` + `Visual Edit` panel), Asset Intelligence (`Assets` tool), and **Design System Intelligence & Documentation** (`Design System` + `Design MD`).
+- **Planned Remaining:** `Arrange`, `Swap Font`, `Capture`, `Tech Stack`, `Clone Page` + `local-companion`, `Responsive`, `Accessibility`, `Visual Diff`, `Animations`, `Asset Library`, `AI Slop`.
 
 ### Asset Intelligence Engine Coverage & Restrictions
 

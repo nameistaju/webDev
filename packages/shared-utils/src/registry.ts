@@ -26,9 +26,10 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     label: 'Design MD',
     shortLabel: 'Design MD',
     group: 'main',
-    status: 'planned',
-    plannedPhase: 3,
-    description: 'Export page colors, typography, spacing, and tokens as Markdown.',
+    status: 'ready',
+    plannedPhase: 5,
+    shortcutHint: 'D',
+    description: 'Generate structured Design System Markdown documentation and export .md.',
   },
   {
     id: 'assets',
@@ -160,9 +161,11 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     label: 'Design System',
     shortLabel: 'Tokens',
     group: 'more',
-    status: 'planned',
-    plannedPhase: 3,
-    description: 'Extract structured W3C Design Tokens (DTCG) and CSS custom properties.',
+    status: 'ready',
+    plannedPhase: 5,
+    shortcutHint: 'S',
+    description:
+      'Extract Design System tokens (W3C DTCG JSON, CSS variables), components, and provenance.',
   },
   {
     id: 'visual-diff',

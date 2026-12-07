@@ -263,4 +263,49 @@ describe('ToolbarApp', () => {
 
     pic.remove();
   });
+
+  it('activates Design System and Design MD sharing one cached extraction and supports component inspection', async () => {
+    document.body.innerHTML = `
+      <main style="padding: 16px; background-color: #0f172a; color: #f8fafc;">
+        <h1 style="font-size: 28px;">Studio Title</h1>
+        <button id="ds-cta" type="button" style="background-color: #7c3aed; color: #ffffff; padding: 8px 16px; border-radius: 8px;">Get Started</button>
+      </main>
+    `;
+
+    const host = mountToolbar(createMockBridge());
+    const scanSpy = vi.spyOn(activeService!, 'scanDesignSystem');
+
+    // Open More Tools -> Design System
+    await clickAndFlush(byTestId(host, 'wis-more-toggle'));
+    await clickAndFlush(byTestId(host, 'wis-tool-design-system'));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(byTestId(host, 'wis-panel-design-system')).toBeTruthy();
+    expect(byTestId(host, 'wis-ds-assessment').textContent).toBeTruthy();
+    await clickAndFlush(byTestId(host, 'wis-ds-tab-colors'));
+    expect(byTestId(host, 'wis-panel-design-system').textContent).toContain('#7C3AED');
+
+    // Inspect component example -> switches to Inspect panel with node selected
+    await clickAndFlush(byTestId(host, 'wis-ds-tab-components'));
+    await clickAndFlush(byTestId(host, 'wis-ds-inspect-example'));
+    expect(byTestId(host, 'wis-panel-inspect')).toBeTruthy();
+
+    // Open Design MD -> reuses cached snapshot (no redundant forceRefresh scan)
+    await clickAndFlush(byTestId(host, 'wis-tool-design-md'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(byTestId(host, 'wis-panel-design-md')).toBeTruthy();
+    expect(byTestId(host, 'wis-md-preview').textContent).toContain('1. Project Overview');
+    await clickAndFlush(byTestId(host, 'wis-md-view-raw'));
+    expect(byTestId(host, 'wis-md-raw-code').textContent).toContain(
+      '## 2. Extracted Color Palette',
+    );
+
+    expect(scanSpy.mock.calls.every((args) => !args[0]?.forceRefresh)).toBe(true);
+    document.body.innerHTML = '';
+  });
 });

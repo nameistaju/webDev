@@ -2,6 +2,8 @@ import type {
   AssetScanProgress,
   AssetScanResult,
   ColorExtractionResult,
+  DesignSystemScanProgress,
+  DesignSystemSnapshot,
   DomTreeSnapshot,
   EditHistoryStatus,
   ElementDimensions,
@@ -54,6 +56,8 @@ import { ToolIcon } from './ToolIcon.js';
 import { ToolWorkspace, type ToolbarAnchorRect } from './ToolWorkspace.js';
 import { AssetLibraryPanel } from './panels/AssetLibraryPanel.js';
 import { ColorsPanel } from './panels/ColorsPanel.js';
+import { DesignMdPanel } from './panels/DesignMdPanel.js';
+import { DesignSystemPanel } from './panels/DesignSystemPanel.js';
 import { DomLayersPanel } from './panels/DomLayersPanel.js';
 import { EditTextPanel } from './panels/EditTextPanel.js';
 import { FlexGridPanel } from './panels/FlexGridPanel.js';
@@ -79,6 +83,8 @@ interface ToolbarAppProps {
 function getDefaultWorkspaceSize(toolId: ToolId | 'settings'): ElementDimensions {
   switch (toolId) {
     case 'assets':
+    case 'design-system':
+    case 'design-md':
       return { width: 780, height: 470 };
     case 'inspect':
     case 'colors':
@@ -144,6 +150,18 @@ export function ToolbarApp({
   const [assetsProgress, setAssetsProgress] = useState<AssetScanProgress | null>(null);
   const [isScanningAssets, setIsScanningAssets] = useState(false);
   const assetScanControllerRef = useRef<AbortController | null>(null);
+
+  // Phase 5 reactive design system intelligence state
+  const [designSystemData, setDesignSystemData] = useState<DesignSystemSnapshot | null>(() =>
+    inspection.getCachedDesignSystem(),
+  );
+  const [designSystemProgress, setDesignSystemProgress] = useState<DesignSystemScanProgress | null>(
+    null,
+  );
+  const [isScanningDesignSystem, setIsScanningDesignSystem] = useState(false);
+  const [designSystemError, setDesignSystemError] = useState<string | null>(null);
+  const designSystemControllerRef = useRef<AbortController | null>(null);
+
   const studioRootRef = useRef<HTMLDivElement | null>(null);
   const childEscapeHandlerRef = useRef<(() => boolean) | null>(null);
 
@@ -263,6 +281,57 @@ export function ToolbarApp({
     setIsScanningAssets(false);
   }, []);
 
+  const cancelDesignSystemScan = useCallback(() => {
+    designSystemControllerRef.current?.abort();
+    setIsScanningDesignSystem(false);
+  }, []);
+
+  const runDesignSystemScan = useCallback(
+    async (forceRefresh: boolean = false) => {
+      if (!forceRefresh) {
+        const cached = inspection.getCachedDesignSystem();
+        if (cached) {
+          setDesignSystemData(cached);
+          setDesignSystemError(null);
+          return;
+        }
+      }
+      designSystemControllerRef.current?.abort();
+      const controller = new AbortController();
+      designSystemControllerRef.current = controller;
+      setIsScanningDesignSystem(true);
+      setDesignSystemError(null);
+      setDesignSystemProgress({ scannedNodes: 0, totalNodes: 0 });
+      try {
+        const snapshot = await inspection.scanDesignSystem({
+          forceRefresh,
+          signal: controller.signal,
+          onProgress: (p) => {
+            if (designSystemControllerRef.current === controller) {
+              setDesignSystemProgress(p);
+            }
+          },
+        });
+        if (designSystemControllerRef.current === controller) {
+          setDesignSystemData(snapshot);
+        }
+      } catch (err) {
+        if (
+          !(err instanceof DOMException && err.name === 'AbortError') &&
+          designSystemControllerRef.current === controller
+        ) {
+          setDesignSystemError(err instanceof Error ? err.message : 'Design system scan failed');
+        }
+      } finally {
+        if (designSystemControllerRef.current === controller) {
+          designSystemControllerRef.current = null;
+          setIsScanningDesignSystem(false);
+        }
+      }
+    },
+    [inspection],
+  );
+
   const runAssetScan = useCallback(async () => {
     assetScanControllerRef.current?.abort();
     const controller = new AbortController();
@@ -304,6 +373,7 @@ export function ToolbarApp({
   useEffect(() => {
     return () => {
       assetScanControllerRef.current?.abort();
+      designSystemControllerRef.current?.abort();
     };
   }, []);
 
@@ -311,6 +381,9 @@ export function ToolbarApp({
     (toolId: ToolId | null) => {
       if (toolId !== 'assets') {
         cancelAssetScan();
+      }
+      if (toolId !== 'design-system' && toolId !== 'design-md') {
+        cancelDesignSystemScan();
       }
       if (!toolId) {
         inspection.setPickerMode('idle');
@@ -362,9 +435,14 @@ export function ToolbarApp({
           inspection.setPickerMode('idle');
           setLayoutData(inspection.scanLayouts());
           break;
+        case 'design-system':
+        case 'design-md':
+          inspection.setPickerMode('idle');
+          void runDesignSystemScan(false);
+          break;
       }
     },
-    [cancelAssetScan, inspection, runAssetScan],
+    [cancelAssetScan, cancelDesignSystemScan, inspection, runAssetScan, runDesignSystemScan],
   );
 
   // Sync external picker mode or persisted asset scan on initial mount
@@ -423,6 +501,52 @@ export function ToolbarApp({
         controller.abort();
         if (assetScanControllerRef.current === controller) {
           assetScanControllerRef.current = null;
+        }
+      };
+    } else if (
+      initialSnapshot.uiState.activeTool === 'design-system' ||
+      initialSnapshot.uiState.activeTool === 'design-md'
+    ) {
+      let active = true;
+      const controller = new AbortController();
+      designSystemControllerRef.current = controller;
+      const startTimer = window.setTimeout(() => {
+        if (active) setIsScanningDesignSystem(true);
+      }, 0);
+      void inspection
+        .scanDesignSystem({
+          signal: controller.signal,
+          onProgress: (p) => {
+            if (active && designSystemControllerRef.current === controller) {
+              setDesignSystemProgress(p);
+            }
+          },
+        })
+        .then((res) => {
+          if (active && designSystemControllerRef.current === controller) {
+            setDesignSystemData(res);
+          }
+        })
+        .catch((err) => {
+          if (active && !(err instanceof DOMException && err.name === 'AbortError')) {
+            setDesignSystemError(err instanceof Error ? err.message : 'Design system scan failed');
+          }
+        })
+        .finally(() => {
+          window.clearTimeout(startTimer);
+          if (designSystemControllerRef.current === controller) {
+            designSystemControllerRef.current = null;
+            if (active) {
+              setIsScanningDesignSystem(false);
+            }
+          }
+        });
+      return () => {
+        active = false;
+        window.clearTimeout(startTimer);
+        controller.abort();
+        if (designSystemControllerRef.current === controller) {
+          designSystemControllerRef.current = null;
         }
       };
     }
@@ -841,6 +965,41 @@ export function ToolbarApp({
               onResetPage={() => {
                 editManager.resetAllPageEdits();
               }}
+            />
+          )}
+
+          {!settingsOpen && activeTool?.id === 'design-system' && (
+            <DesignSystemPanel
+              data={designSystemData}
+              progress={designSystemProgress}
+              isScanning={isScanningDesignSystem}
+              error={designSystemError}
+              isDark={isDark}
+              onRescan={() => void runDesignSystemScan(true)}
+              onCancelScan={cancelDesignSystemScan}
+              onExportCss={(snap) => inspection.exportDesignSystemCss(snap)}
+              onExportJson={(snap) => inspection.exportDesignSystemJson(snap)}
+              onOpenDesignMd={() => handleSelectTool('design-md')}
+              onInspectNode={(nodeId) => {
+                setInspectTab('overview');
+                setSelectedInspection(inspection.inspectNode(nodeId));
+                inspection.setPickerMode('inspect');
+                void handleUpdateUi({ activeTool: 'inspect', workspaceMinimized: false });
+              }}
+            />
+          )}
+
+          {!settingsOpen && activeTool?.id === 'design-md' && (
+            <DesignMdPanel
+              data={designSystemData}
+              progress={designSystemProgress}
+              isScanning={isScanningDesignSystem}
+              error={designSystemError}
+              isDark={isDark}
+              onRescan={() => void runDesignSystemScan(true)}
+              onCancelScan={cancelDesignSystemScan}
+              onDownloadMarkdown={(snap, md) => inspection.exportDesignMarkdown(snap, md)}
+              onOpenDesignSystem={() => handleSelectTool('design-system')}
             />
           )}
 

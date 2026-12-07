@@ -2,6 +2,7 @@ import type {
   AssetDownloadItemOutcome,
   AssetScanResult,
   ColorExtractionResult,
+  DesignSystemSnapshot,
   DomTreeSnapshot,
   ElementInspection,
   ExtractedAsset,
@@ -32,6 +33,13 @@ import {
   type Inspect3DModelResult,
   type SelectedAssetsZipResult,
 } from './assets/index.js';
+import {
+  downloadDesignCssVariablesFile,
+  downloadDesignMarkdownFile,
+  downloadDesignTokensJsonFile,
+  scanDesignSystem as runDesignSystemScan,
+  type DesignSystemScanOptions,
+} from '../design-system-engine/index.js';
 import { extractPageColors } from './color-service.js';
 import { buildDomTreeSnapshot } from './dom-layers-service.js';
 import { buildHoverHighlight, inspectElementDetails } from './inspect-service.js';
@@ -78,6 +86,13 @@ export interface InspectionServicePort {
   }>;
   exportAssetsJson(result: AssetScanResult): boolean;
   exportAssetsCsv(assets: readonly ExtractedAsset[]): boolean;
+  getCachedDesignSystem(): DesignSystemSnapshot | null;
+  scanDesignSystem(
+    options?: DesignSystemScanOptions & { readonly forceRefresh?: boolean },
+  ): Promise<DesignSystemSnapshot>;
+  exportDesignSystemCss(snapshot: DesignSystemSnapshot): boolean;
+  exportDesignSystemJson(snapshot: DesignSystemSnapshot): boolean;
+  exportDesignMarkdown(snapshot: DesignSystemSnapshot, markdown: string): boolean;
   highlightLayoutContainer(container: LayoutContainerInfo | null, showAll?: boolean): void;
   subscribeOverlay(listener: InspectionStateListener): () => void;
   refreshGeometry(): void;
@@ -104,6 +119,8 @@ export function createInspectionService(
   let cachedLayouts: readonly LayoutContainerInfo[] | null = null;
   let viewportRafId: number | null = null;
   let activeAssetScanController: AbortController | null = null;
+  let activeDesignSystemController: AbortController | null = null;
+  let cachedDesignSystem: DesignSystemSnapshot | null = null;
 
   const pruneStaleRefs = () => {
     if (selectedEl && !selectedEl.isConnected) selectedEl = null;
@@ -396,6 +413,62 @@ export function createInspectionService(
         new Blob([csv], { type: 'text/csv;charset=utf-8' }),
       );
     },
+    getCachedDesignSystem() {
+      const currentUrl = topDocument.location?.href || topDocument.URL || '';
+      if (cachedDesignSystem && currentUrl && cachedDesignSystem.pageUrl !== currentUrl) {
+        cachedDesignSystem = null;
+      }
+      return cachedDesignSystem;
+    },
+    async scanDesignSystem(options = {}) {
+      const currentUrl = topDocument.location?.href || topDocument.URL || '';
+      if (cachedDesignSystem && currentUrl && cachedDesignSystem.pageUrl !== currentUrl) {
+        cachedDesignSystem = null;
+      }
+      if (!options.forceRefresh && cachedDesignSystem) {
+        return cachedDesignSystem;
+      }
+      if (destroyed) {
+        throw new Error('Inspection service has been destroyed.');
+      }
+      activeDesignSystemController?.abort();
+      const localController = new AbortController();
+      activeDesignSystemController = localController;
+
+      const forwardAbort = () => localController.abort();
+      if (options.signal) {
+        if (options.signal.aborted) {
+          localController.abort();
+        } else {
+          options.signal.addEventListener('abort', forwardAbort, { once: true });
+        }
+      }
+
+      try {
+        const snapshot = await runDesignSystemScan(topDocument, registry, {
+          ...options,
+          signal: localController.signal,
+        });
+        if (!destroyed && !localController.signal.aborted) {
+          cachedDesignSystem = snapshot;
+        }
+        return snapshot;
+      } finally {
+        options.signal?.removeEventListener('abort', forwardAbort);
+        if (activeDesignSystemController === localController) {
+          activeDesignSystemController = null;
+        }
+      }
+    },
+    exportDesignSystemCss(snapshot) {
+      return downloadDesignCssVariablesFile(topDocument, snapshot);
+    },
+    exportDesignSystemJson(snapshot) {
+      return downloadDesignTokensJsonFile(topDocument, snapshot);
+    },
+    exportDesignMarkdown(snapshot, markdown) {
+      return downloadDesignMarkdownFile(topDocument, snapshot, markdown);
+    },
     highlightLayoutContainer(container, showAll = false) {
       if (destroyed) return;
       activeLayout = container;
@@ -427,6 +500,9 @@ export function createInspectionService(
       destroyed = true;
       activeAssetScanController?.abort();
       activeAssetScanController = null;
+      activeDesignSystemController?.abort();
+      activeDesignSystemController = null;
+      cachedDesignSystem = null;
       if (viewportRafId !== null) {
         topWindow.cancelAnimationFrame(viewportRafId);
         viewportRafId = null;
