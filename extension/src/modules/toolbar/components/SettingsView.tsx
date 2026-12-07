@@ -22,7 +22,6 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [portDraft, setPortDraft] = useState(String(settings.companionPort));
 
-  const cardBg = isDark ? 'bg-zinc-900/90 border-zinc-800' : 'bg-zinc-100 border-zinc-200';
   const labelText = isDark ? 'text-zinc-400' : 'text-zinc-600';
   const pillBase = isDark
     ? 'border-zinc-700 text-zinc-300 hover:bg-zinc-800'
@@ -41,12 +40,9 @@ export function SettingsView({
   };
 
   return (
-    <div
-      data-testid="wis-settings-panel"
-      className={`mt-2 rounded-lg border p-2.5 text-[11px] ${cardBg}`}
-    >
-      <div className="mb-2 flex items-center justify-between">
-        <span className="font-semibold tracking-tight">Studio Settings</span>
+    <div data-testid="wis-settings-panel" className="space-y-2 text-[11px]">
+      <div className="flex items-center justify-between">
+        <span className={`text-[10px] ${labelText}`}>Local browser preferences</span>
         <button
           type="button"
           onClick={onClose}

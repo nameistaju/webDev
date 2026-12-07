@@ -35,8 +35,9 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     label: 'Assets',
     shortLabel: 'Assets',
     group: 'main',
-    status: 'planned',
+    status: 'ready',
     plannedPhase: 3,
+    shortcutHint: 'A',
     description: 'Discover and download images, SVGs, fonts, and media assets.',
   },
   {
@@ -76,6 +77,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     group: 'main',
     status: 'ready',
     plannedPhase: 3,
+    shortcutHint: 'T',
     description: 'Edit visible website copy inline with full undo/redo history.',
   },
   {
@@ -178,6 +180,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     group: 'more',
     status: 'ready',
     plannedPhase: 2,
+    shortcutHint: 'L',
     description: 'Explore DOM tree hierarchy, z-index stacking contexts, and visibility.',
   },
   {

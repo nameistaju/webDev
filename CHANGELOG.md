@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 — Phase 4: Asset Intelligence Engine (Uncommitted / Pending Review)
+
+- Added shared asset intelligence data contracts in `packages/shared-types/src/assets.ts` and promoted `assets` to `ready` in `packages/shared-utils/src/registry.ts`.
+- Implemented modular asset scanner, classifier, URL normalizer, deduplicator, sanitizer/metadata extractor, filter/sorter, ZIP (`fflate` MIT) / JSON / CSV exporter, and **3D Asset Intelligence** (`three-d-detector.ts`, `gltf-parser.ts`, conservative `MAIN`-world `DETECT_3D_RUNTIME` probe via existing `scripting` permission, isolated Three.js@0.187.0 `ThreeDPreviewModal`, and relative-path 3D ZIP package exporter) in `extension/src/modules/inspection-engine/assets/*` & `toolbar/components/panels/*`.
+- Wired scan cancellation, progress reporting, and local Blob exports through `InspectionServicePort` (`inspection-facade.ts`) and built `AssetLibraryPanel.tsx` + `ThreeDPreviewModal.tsx`.
+- Added unit tests (`extension/tests/unit/asset-scanner.test.ts`, `three-d-assets.test.ts`, `toolbar.test.tsx`) and Playwright Chromium E2E tests (`extension/tests/e2e/phase4.spec.ts`, `phase4-3d.spec.ts`).
+
 ## 0.3.0 — Phase 3: Visual Editing Engine (2026-12-07)
 
 - Added shared live-editing contracts in `packages/shared-types/src/editing.ts` and updated `edit-text` to `ready` in `packages/shared-utils/src/registry.ts`.

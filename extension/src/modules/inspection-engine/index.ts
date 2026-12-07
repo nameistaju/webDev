@@ -10,3 +10,4 @@ export {
 export { scanLayoutContainers } from './layout-service.js';
 export { computeRectDistance, measureSelectionPair } from './measurement-service.js';
 export { extractPageTypography } from './typography-service.js';
+export * from './assets/index.js';

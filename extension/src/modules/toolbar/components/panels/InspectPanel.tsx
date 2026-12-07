@@ -6,6 +6,7 @@ import type {
 } from '@wis/shared-types';
 import { ChevronRight, Copy, Crosshair, Eye, EyeOff, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { getStudioTokens } from '../../styles/tokens.js';
 import { copyText } from '../../utils/clipboard.js';
 import { EditHistoryBar } from './EditHistoryBar.js';
 import { VisualEditorPanel } from './VisualEditorPanel.js';
@@ -68,11 +69,9 @@ export function InspectPanel({
     };
   }, []);
 
-  const surface = isDark ? 'border-zinc-800 bg-zinc-900/80' : 'border-zinc-200 bg-zinc-50';
-  const muted = isDark ? 'text-zinc-400' : 'text-zinc-600';
-  const btn = isDark
-    ? 'border-zinc-700 bg-zinc-800/80 text-zinc-200 hover:border-violet-500/50 hover:bg-zinc-800'
-    : 'border-zinc-300 bg-white text-zinc-800 hover:border-violet-500/60 hover:bg-zinc-100';
+  const tokens = getStudioTokens(isDark);
+  const muted = tokens.textMuted;
+  const btn = tokens.btn;
 
   const notifyCopy = async (label: string, value: string) => {
     const ok = await copyText(value, panelRef.current?.getRootNode());
@@ -89,7 +88,7 @@ export function InspectPanel({
     <div
       ref={panelRef}
       data-testid="wis-panel-inspect"
-      className={`mt-2 rounded-lg border p-2.5 text-[11px] ${surface}`}
+      className="flex min-h-0 flex-1 flex-col gap-2 text-[11px]"
     >
       {/* Action Header */}
       <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -144,7 +143,7 @@ export function InspectPanel({
       </div>
 
       {!inspection ? (
-        <div className="mt-2 space-y-2">
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
           {activeTab === 'edit' && (
             <EditHistoryBar
               status={historyStatus}
@@ -165,7 +164,7 @@ export function InspectPanel({
           </p>
         </div>
       ) : (
-        <div className="mt-2 space-y-2">
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
           {/* Breadcrumbs */}
           <div
             data-testid="wis-inspect-breadcrumbs"
@@ -281,11 +280,7 @@ export function InspectPanel({
           </div>
 
           {/* Tab Content */}
-          <div
-            className={
-              activeTab === 'edit' ? 'space-y-2' : 'max-h-[250px] space-y-2 overflow-y-auto pr-1'
-            }
-          >
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
             {inspection.limitations.length > 0 && (
               <div
                 data-testid="wis-inspect-limitations"

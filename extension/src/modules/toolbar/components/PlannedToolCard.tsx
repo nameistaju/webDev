@@ -1,5 +1,6 @@
 import type { ToolDefinition } from '@wis/shared-types';
 import { Clock3, X } from 'lucide-react';
+import { getStudioTokens } from '../styles/tokens.js';
 import { ToolIcon } from './ToolIcon.js';
 
 interface PlannedToolCardProps {
@@ -9,15 +10,12 @@ interface PlannedToolCardProps {
 }
 
 export function PlannedToolCard({ tool, isDark, onDismiss }: PlannedToolCardProps) {
+  const tokens = getStudioTokens(isDark);
   return (
     <div
       data-testid="wis-planned-card"
       data-tool-id={tool.id}
-      className={`mt-2 flex items-start justify-between gap-2.5 rounded-lg border px-2.5 py-2 text-[11px] ${
-        isDark
-          ? 'border-zinc-800 bg-zinc-900/95 text-zinc-200'
-          : 'border-zinc-200 bg-zinc-50 text-zinc-800'
-      }`}
+      className={`flex items-start justify-between gap-2.5 rounded-lg border p-3 text-[11px] ${tokens.cardSurface}`}
     >
       <div className="flex min-w-0 items-start gap-2">
         <div

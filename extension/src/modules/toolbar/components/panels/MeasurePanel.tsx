@@ -1,5 +1,6 @@
 import type { MeasurementSnapshot } from '@wis/shared-types';
 import { Crosshair, RotateCcw } from 'lucide-react';
+import { getStudioTokens } from '../../styles/tokens.js';
 
 interface MeasurePanelProps {
   readonly snapshot: MeasurementSnapshot;
@@ -16,20 +17,15 @@ export function MeasurePanel({
   onStartMeasure,
   onClear,
 }: MeasurePanelProps) {
-  const surface = isDark ? 'border-zinc-800 bg-zinc-900/80' : 'border-zinc-200 bg-zinc-50';
-  const muted = isDark ? 'text-zinc-400' : 'text-zinc-600';
-  const btn = isDark
-    ? 'border-zinc-700 bg-zinc-800/80 text-zinc-200 hover:border-violet-500/50'
-    : 'border-zinc-300 bg-white text-zinc-800 hover:border-violet-500/60';
+  const tokens = getStudioTokens(isDark);
+  const muted = tokens.textMuted;
+  const btn = tokens.btn;
 
   const isMeasuring = pickerMode === 'measure-primary' || pickerMode === 'measure-target';
   const { primary, target, distance } = snapshot;
 
   return (
-    <div
-      data-testid="wis-panel-measure"
-      className={`mt-2 rounded-lg border p-2.5 text-[11px] ${surface}`}
-    >
+    <div data-testid="wis-panel-measure" className="flex min-h-0 flex-1 flex-col gap-2 text-[11px]">
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"

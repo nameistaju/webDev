@@ -30,6 +30,7 @@ function createMemoryAdapter(overrides?: Partial<BackgroundAdapter>): {
     injectContentScript: vi.fn(() => Promise.resolve()),
     setTabWarningBadge: vi.fn(() => Promise.resolve()),
     clearTabBadge: vi.fn(() => Promise.resolve()),
+    probe3DRuntime: vi.fn(() => Promise.resolve(null)),
     ...overrides,
   };
   return { adapter, store };

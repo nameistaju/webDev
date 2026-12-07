@@ -14,6 +14,10 @@ export const DEFAULT_TOOLBAR_UI_STATE: ToolbarUiState = {
   minimized: false,
   moreExpanded: null,
   activeTool: null,
+  workspacePosition: null,
+  workspaceSize: null,
+  workspaceMinimized: false,
+  workspaceMaximized: false,
 };
 
 export const DEFAULT_STUDIO_SNAPSHOT: StudioStateSnapshot = {
@@ -90,10 +94,57 @@ export function sanitizeToolbarUiState(
     activeTool = input.activeTool;
   }
 
+  let workspacePosition = base.workspacePosition ?? null;
+  if (input.workspacePosition === null) {
+    workspacePosition = null;
+  } else if (
+    input.workspacePosition &&
+    typeof input.workspacePosition.x === 'number' &&
+    Number.isFinite(input.workspacePosition.x) &&
+    typeof input.workspacePosition.y === 'number' &&
+    Number.isFinite(input.workspacePosition.y)
+  ) {
+    workspacePosition = {
+      x: Math.round(input.workspacePosition.x),
+      y: Math.round(input.workspacePosition.y),
+    };
+  }
+
+  let workspaceSize = base.workspaceSize ?? null;
+  if (input.workspaceSize === null) {
+    workspaceSize = null;
+  } else if (
+    input.workspaceSize &&
+    typeof input.workspaceSize.width === 'number' &&
+    Number.isFinite(input.workspaceSize.width) &&
+    input.workspaceSize.width >= 240 &&
+    typeof input.workspaceSize.height === 'number' &&
+    Number.isFinite(input.workspaceSize.height) &&
+    input.workspaceSize.height >= 180
+  ) {
+    workspaceSize = {
+      width: Math.round(input.workspaceSize.width),
+      height: Math.round(input.workspaceSize.height),
+    };
+  }
+
+  const workspaceMinimized =
+    typeof input.workspaceMinimized === 'boolean'
+      ? input.workspaceMinimized
+      : (base.workspaceMinimized ?? false);
+  const workspaceMaximized =
+    typeof input.workspaceMaximized === 'boolean'
+      ? input.workspaceMaximized
+      : (base.workspaceMaximized ?? false);
+
   return {
     position,
     minimized,
     moreExpanded,
     activeTool,
+    workspacePosition,
+    workspaceSize,
+    workspaceMinimized,
+    workspaceMaximized,
   };
 }

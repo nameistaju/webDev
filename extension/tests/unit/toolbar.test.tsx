@@ -200,4 +200,67 @@ describe('ToolbarApp', () => {
     expect(targetHeading.style.color).toBe('');
     targetHeading.remove();
   });
+
+  it('activates Assets tool, scans page assets, and filters by category and search', async () => {
+    const pic = document.createElement('img');
+    pic.src = 'https://example.com/product-hero.webp';
+    pic.alt = 'Product Hero';
+    document.body.appendChild(pic);
+
+    const host = mountToolbar(createMockBridge());
+    await clickAndFlush(byTestId(host, 'wis-tool-assets'));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const panel = byTestId(host, 'wis-panel-assets');
+    expect(panel.textContent).toContain('product-hero.webp');
+
+    await clickAndFlush(byTestId(host, 'wis-assets-cat-font'));
+    expect(byTestId(host, 'wis-assets-empty')).toBeTruthy();
+
+    await clickAndFlush(byTestId(host, 'wis-assets-cat-all'));
+    expect(byTestId(host, 'wis-asset-item-0').textContent).toContain('product-hero.webp');
+
+    // Detached workspace controls (minimize, maximize, close) and Detail Drawer + Esc hierarchy
+    expect(byTestId(host, 'wis-workspace')).toBeTruthy();
+    expect(byTestId(host, 'wis-toolbar').contains(byTestId(host, 'wis-workspace'))).toBe(false);
+
+    await clickAndFlush(byTestId(host, 'wis-asset-open-detail-0'));
+    expect(byTestId(host, 'wis-asset-detail-drawer')).toBeTruthy();
+
+    // First Escape closes detail drawer without closing workspace
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(host.querySelector('[data-testid="wis-asset-detail-drawer"]')).toBeNull();
+    expect(byTestId(host, 'wis-workspace')).toBeTruthy();
+
+    // Second Escape closes active workspace without closing toolbar
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(host.querySelector('[data-testid="wis-workspace"]')).toBeNull();
+    expect(byTestId(host, 'wis-toolbar')).toBeTruthy();
+
+    // Contextual bulk bar appears when selected
+    await clickAndFlush(byTestId(host, 'wis-tool-assets'));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await clickAndFlush(byTestId(host, 'wis-asset-select-0'));
+    expect(byTestId(host, 'wis-assets-bulk-bar').textContent).toContain('1 asset selected');
+    await clickAndFlush(byTestId(host, 'wis-assets-deselect-all'));
+    expect(host.querySelector('[data-testid="wis-assets-bulk-bar"]')).toBeNull();
+
+    // Scoped shortcut switching works cleanly inside Studio
+    await clickAndFlush(byTestId(host, 'wis-workspace-minimize'));
+    expect(byTestId(host, 'wis-workspace').getAttribute('data-minimized')).toBe('true');
+    await clickAndFlush(byTestId(host, 'wis-workspace-maximize'));
+    expect(byTestId(host, 'wis-workspace').getAttribute('data-maximized')).toBe('true');
+
+    pic.remove();
+  });
 });

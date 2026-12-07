@@ -5,6 +5,7 @@ import {
   type ExtensionResponse,
   type StudioSettings,
   type StudioStateSnapshot,
+  type ThreeDRuntimeProbeResult,
   type ToolbarUiState,
 } from '@wis/shared-types';
 import {
@@ -35,6 +36,7 @@ export interface BackgroundAdapter {
   injectContentScript(tabId: number): Promise<void>;
   setTabWarningBadge(tabId: number, title: string): Promise<void>;
   clearTabBadge(tabId: number): Promise<void>;
+  probe3DRuntime(tabId: number): Promise<ThreeDRuntimeProbeResult | null>;
 }
 
 export async function toggleToolbarOnTab(
@@ -82,6 +84,7 @@ export async function toggleToolbarOnTab(
 export async function handleExtensionMessage(
   adapter: BackgroundAdapter,
   rawMessage: unknown,
+  senderTabId?: number,
 ): Promise<ExtensionResponse> {
   if (!isExtensionRequest(rawMessage)) {
     const fallbackId =
@@ -119,6 +122,22 @@ export async function handleExtensionMessage(
       case 'STUDIO_SNAPSHOT_GET': {
         const snapshot = await readStudioSnapshot(adapter.storage);
         return createSuccessResponse(rawMessage.requestId, snapshot);
+      }
+      case 'DETECT_3D_RUNTIME': {
+        let targetTabId = senderTabId;
+        if (typeof targetTabId !== 'number') {
+          const activeTab = await adapter.queryActiveTab();
+          targetTabId = activeTab?.id;
+        }
+        if (typeof targetTabId !== 'number') {
+          return createSuccessResponse(rawMessage.requestId, null);
+        }
+        try {
+          const probeResult = await adapter.probe3DRuntime(targetTabId);
+          return createSuccessResponse(rawMessage.requestId, probeResult);
+        } catch {
+          return createSuccessResponse(rawMessage.requestId, null);
+        }
       }
     }
   } catch (error) {

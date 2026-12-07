@@ -1,6 +1,7 @@
 import type { TypographyExtractionResult } from '@wis/shared-types';
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { getStudioTokens } from '../../styles/tokens.js';
 import { copyText } from '../../utils/clipboard.js';
 
 interface TypographyPanelProps {
@@ -22,11 +23,9 @@ export function TypographyPanel({ data, isDark, onRescan }: TypographyPanelProps
     };
   }, []);
 
-  const surface = isDark ? 'border-zinc-800 bg-zinc-900/80' : 'border-zinc-200 bg-zinc-50';
-  const muted = isDark ? 'text-zinc-400' : 'text-zinc-600';
-  const btn = isDark
-    ? 'border-zinc-700 bg-zinc-800/80 text-zinc-200 hover:border-violet-500/50'
-    : 'border-zinc-300 bg-white text-zinc-800 hover:border-violet-500/60';
+  const tokens = getStudioTokens(isDark);
+  const muted = tokens.textMuted;
+  const btn = tokens.btn;
 
   const copyCss = async (text: string) => {
     if (await copyText(text, panelRef.current?.getRootNode())) {
@@ -42,7 +41,7 @@ export function TypographyPanel({ data, isDark, onRescan }: TypographyPanelProps
     <div
       ref={panelRef}
       data-testid="wis-panel-fonts"
-      className={`mt-2 rounded-lg border p-2.5 text-[11px] ${surface}`}
+      className="flex min-h-0 flex-1 flex-col gap-2 text-[11px]"
     >
       <div className="mb-2 flex items-center justify-between">
         <span className="font-semibold">
@@ -63,7 +62,7 @@ export function TypographyPanel({ data, isDark, onRescan }: TypographyPanelProps
       {!data ? (
         <p className={muted}>Scanning typography...</p>
       ) : (
-        <div className="max-h-[260px] space-y-2 overflow-y-auto pr-1">
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
           {data.families.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {data.families.map((fam) => (

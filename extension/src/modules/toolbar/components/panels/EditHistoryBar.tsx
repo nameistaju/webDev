@@ -1,6 +1,6 @@
 import type { EditHistoryStatus } from '@wis/shared-types';
 import { Redo2, RotateCcw, Trash2, Undo2 } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 interface EditHistoryBarProps {
   readonly status: EditHistoryStatus;
@@ -42,8 +42,19 @@ export function EditHistoryBar({
   onResetElement,
   onResetPage,
 }: EditHistoryBarProps) {
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const latestRef = useRef({ status, onUndo, onRedo });
+  useLayoutEffect(() => {
+    latestRef.current = { status, onUndo, onRedo };
+  }, [status, onUndo, onRedo]);
+
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
+    const rootNode = barRef.current?.getRootNode();
+    const target: EventTarget =
+      rootNode instanceof ShadowRoot || rootNode instanceof Document ? rootNode : window;
+
+    const onKeyDown = (rawEvent: Event) => {
+      const event = rawEvent as KeyboardEvent;
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
 
       const key = event.key.toLowerCase();
@@ -53,33 +64,36 @@ export function EditHistoryBar({
       const firstTarget = path[0] ?? event.target;
       if (isTextInputLike(firstTarget)) return;
 
-      const insideToolbar = path.some(
-        (node) =>
-          node instanceof Element &&
-          (node.hasAttribute('data-wis-ui') ||
-            node.tagName.toLowerCase() === 'web-inspector-studio-host'),
-      );
+      const insideToolbar =
+        rootNode instanceof ShadowRoot ||
+        path.some(
+          (node) =>
+            node instanceof Element &&
+            (node.hasAttribute('data-wis-ui') ||
+              node.tagName.toLowerCase() === 'web-inspector-studio-host'),
+        );
       if (!insideToolbar) return;
 
+      const current = latestRef.current;
       if (key === 'z' && !event.shiftKey) {
-        if (!status.canUndo) return;
+        if (!current.status.canUndo) return;
         event.preventDefault();
         event.stopPropagation();
-        onUndo();
+        current.onUndo();
         return;
       }
 
       if ((key === 'z' && event.shiftKey) || key === 'y') {
-        if (!status.canRedo) return;
+        if (!current.status.canRedo) return;
         event.preventDefault();
         event.stopPropagation();
-        onRedo();
+        current.onRedo();
       }
     };
 
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onRedo, onUndo, status.canRedo, status.canUndo]);
+    target.addEventListener('keydown', onKeyDown, true);
+    return () => target.removeEventListener('keydown', onKeyDown, true);
+  }, []);
 
   const btn = isDark
     ? 'border-zinc-700 bg-zinc-800/80 text-zinc-200 hover:border-violet-500/60 disabled:opacity-40 disabled:pointer-events-none'
@@ -88,6 +102,7 @@ export function EditHistoryBar({
 
   return (
     <div
+      ref={barRef}
       data-testid="wis-edit-history-bar"
       className={`flex flex-wrap items-center justify-between gap-1.5 rounded-lg border px-2 py-1.5 ${
         isDark ? 'border-zinc-800 bg-zinc-900/70' : 'border-zinc-200 bg-zinc-50'

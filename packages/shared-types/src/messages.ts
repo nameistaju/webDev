@@ -1,3 +1,4 @@
+import type { ThreeDRuntimeProbeResult } from './assets.js';
 import type { StudioSettings, StudioStateSnapshot, ToolbarUiState } from './settings.js';
 
 export type ErrorCode =
@@ -22,7 +23,10 @@ export type ExtensionRequest =
       readonly requestId: string;
       readonly payload: Partial<ToolbarUiState>;
     }
-  | { readonly type: 'STUDIO_SNAPSHOT_GET'; readonly requestId: string };
+  | { readonly type: 'STUDIO_SNAPSHOT_GET'; readonly requestId: string }
+  | { readonly type: 'DETECT_3D_RUNTIME'; readonly requestId: string };
+
+export type { ThreeDRuntimeProbeResult };
 
 export interface ExtensionError {
   readonly code: ErrorCode;
@@ -57,6 +61,7 @@ export function isExtensionRequest(value: unknown): value is ExtensionRequest {
     case 'SETTINGS_RESET':
     case 'TOOLBAR_STATE_GET':
     case 'STUDIO_SNAPSHOT_GET':
+    case 'DETECT_3D_RUNTIME':
       return true;
     case 'SETTINGS_SET':
     case 'TOOLBAR_STATE_SET':

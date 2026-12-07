@@ -3,3 +3,4 @@ export * from './settings.js';
 export * from './messages.js';
 export * from './inspection.js';
 export * from './editing.js';
+export * from './assets.js';

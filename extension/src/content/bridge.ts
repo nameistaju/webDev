@@ -2,6 +2,7 @@ import type {
   ExtensionRequest,
   ExtensionResponse,
   StudioSettings,
+  ThreeDRuntimeProbeResult,
   ToolbarUiState,
 } from '@wis/shared-types';
 import type { ToolbarBridge } from '../modules/toolbar/index.js';
@@ -44,6 +45,12 @@ export function createToolbarBridge(): ToolbarBridge {
         requestId: nextRequestId(),
         payload: patch,
       });
+    },
+    detect3DRuntime(): Promise<ThreeDRuntimeProbeResult | null> {
+      return sendRequest<ThreeDRuntimeProbeResult | null>({
+        type: 'DETECT_3D_RUNTIME',
+        requestId: nextRequestId(),
+      }).catch(() => null);
     },
   };
 }

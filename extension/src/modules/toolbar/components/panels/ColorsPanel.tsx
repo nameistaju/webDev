@@ -1,6 +1,7 @@
 import type { ColorEntry, ColorExtractionResult } from '@wis/shared-types';
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { getStudioTokens } from '../../styles/tokens.js';
 import { copyText } from '../../utils/clipboard.js';
 
 interface ColorsPanelProps {
@@ -25,11 +26,9 @@ export function ColorsPanel({ data, isDark, onRescan }: ColorsPanelProps) {
     };
   }, []);
 
-  const surface = isDark ? 'border-zinc-800 bg-zinc-900/80' : 'border-zinc-200 bg-zinc-50';
-  const muted = isDark ? 'text-zinc-400' : 'text-zinc-600';
-  const btn = isDark
-    ? 'border-zinc-700 bg-zinc-800/80 text-zinc-200 hover:border-violet-500/50'
-    : 'border-zinc-300 bg-white text-zinc-800 hover:border-violet-500/60';
+  const tokens = getStudioTokens(isDark);
+  const muted = tokens.textMuted;
+  const btn = tokens.btn;
 
   const getFormatted = (entry: ColorEntry): string => entry[format];
 
@@ -47,7 +46,7 @@ export function ColorsPanel({ data, isDark, onRescan }: ColorsPanelProps) {
     <div
       ref={panelRef}
       data-testid="wis-panel-colors"
-      className={`mt-2 rounded-lg border p-2.5 text-[11px] ${surface}`}
+      className="flex min-h-0 flex-1 flex-col gap-2 text-[11px]"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1">
@@ -82,7 +81,7 @@ export function ColorsPanel({ data, isDark, onRescan }: ColorsPanelProps) {
       {!data ? (
         <p className={muted}>Scanning colors...</p>
       ) : (
-        <div className="max-h-[260px] space-y-2.5 overflow-y-auto pr-1">
+        <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
           {data.limitations.length > 0 && (
             <div className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-300">
               {data.limitations.join(' ')}

@@ -1,5 +1,6 @@
 import type { EditHistoryStatus, EditableElementSnapshot } from '@wis/shared-types';
 import { AlertTriangle, MousePointerClick, RotateCcw } from 'lucide-react';
+import { getStudioTokens } from '../../styles/tokens.js';
 import { EditHistoryBar } from './EditHistoryBar.js';
 
 interface EditTextPanelProps {
@@ -29,22 +30,15 @@ export function EditTextPanel({
   onResetElement,
   onResetPage,
 }: EditTextPanelProps) {
-  const muted = isDark ? 'text-zinc-400' : 'text-zinc-600';
-  const btn = isDark
-    ? 'border-zinc-700 bg-zinc-800/80 text-zinc-200 hover:border-violet-500/60'
-    : 'border-zinc-300 bg-zinc-100 text-zinc-800 hover:border-violet-500';
-  const surface = isDark ? 'border-zinc-800 bg-zinc-900/75' : 'border-zinc-200 bg-white';
-  const inputSurface = isDark
-    ? 'border-zinc-700 bg-zinc-950 text-zinc-100 focus:border-violet-500'
-    : 'border-zinc-300 bg-white text-zinc-900 focus:border-violet-500';
+  const tokens = getStudioTokens(isDark);
+  const muted = tokens.textMuted;
+  const btn = tokens.btn;
+  const inputSurface = tokens.input;
 
   const elementModCount = snapshot ? snapshot.modifiedStyleCount + snapshot.modifiedTextCount : 0;
 
   return (
-    <div
-      data-testid="wis-edit-text-panel"
-      className={`mt-2 space-y-2 rounded-lg border p-2.5 text-xs ${surface}`}
-    >
+    <div data-testid="wis-edit-text-panel" className="flex min-h-0 flex-1 flex-col gap-2 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <button
           type="button"

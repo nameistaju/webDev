@@ -1,6 +1,7 @@
 import type { LayoutContainerInfo, LayoutScanResult } from '@wis/shared-types';
 import { RefreshCw } from 'lucide-react';
 import { useState } from 'react';
+import { getStudioTokens } from '../../styles/tokens.js';
 
 interface FlexGridPanelProps {
   readonly data: LayoutScanResult | null;
@@ -20,11 +21,9 @@ export function FlexGridPanel({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
 
-  const surface = isDark ? 'border-zinc-800 bg-zinc-900/80' : 'border-zinc-200 bg-zinc-50';
-  const muted = isDark ? 'text-zinc-400' : 'text-zinc-600';
-  const btn = isDark
-    ? 'border-zinc-700 bg-zinc-800/80 text-zinc-200 hover:border-violet-500/50'
-    : 'border-zinc-300 bg-white text-zinc-800 hover:border-violet-500/60';
+  const tokens = getStudioTokens(isDark);
+  const muted = tokens.textMuted;
+  const btn = tokens.btn;
 
   const handleToggleAll = () => {
     const next = !showAll;
@@ -36,7 +35,7 @@ export function FlexGridPanel({
   return (
     <div
       data-testid="wis-panel-flex-grid"
-      className={`mt-2 rounded-lg border p-2.5 text-[11px] ${surface}`}
+      className="flex min-h-0 flex-1 flex-col gap-2 text-[11px]"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="font-semibold">
@@ -68,7 +67,7 @@ export function FlexGridPanel({
       ) : data.containers.length === 0 ? (
         <p className={muted}>No visible flex or grid containers detected on this page.</p>
       ) : (
-        <div className="max-h-[250px] space-y-1.5 overflow-y-auto pr-1">
+        <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">
           {data.containers.map((container) => {
             const active = selectedId === container.nodeId;
             return (

@@ -2,6 +2,7 @@ import type { DomLayerNode, DomTreeSnapshot } from '@wis/shared-types';
 import { ChevronDown, ChevronRight, Eye, EyeOff, RefreshCw, RotateCcw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { searchDomTree } from '../../../inspection-engine/index.js';
+import { getStudioTokens } from '../../styles/tokens.js';
 
 interface DomLayersPanelProps {
   readonly snapshot: DomTreeSnapshot | null;
@@ -27,11 +28,9 @@ export function DomLayersPanel({
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
-  const surface = isDark ? 'border-zinc-800 bg-zinc-900/80' : 'border-zinc-200 bg-zinc-50';
-  const muted = isDark ? 'text-zinc-400' : 'text-zinc-600';
-  const btn = isDark
-    ? 'border-zinc-700 bg-zinc-800/80 text-zinc-200 hover:border-violet-500/50'
-    : 'border-zinc-300 bg-white text-zinc-800 hover:border-violet-500/60';
+  const tokens = getStudioTokens(isDark);
+  const muted = tokens.textMuted;
+  const btn = tokens.btn;
 
   const searchResult = useMemo(() => {
     if (!snapshot) return { matchedIds: new Set<string>(), expandedIds: new Set<string>() };
@@ -147,7 +146,7 @@ export function DomLayersPanel({
   return (
     <div
       data-testid="wis-panel-dom-layers"
-      className={`mt-2 rounded-lg border p-2.5 text-[11px] ${surface}`}
+      className="flex min-h-0 flex-1 flex-col gap-2 text-[11px]"
     >
       <div className="mb-2 flex items-center gap-1.5">
         <input
@@ -183,7 +182,7 @@ export function DomLayersPanel({
       {!snapshot ? (
         <p className={muted}>Building DOM tree...</p>
       ) : (
-        <div className="max-h-[250px] space-y-1 overflow-y-auto pr-1">
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
           {snapshot.limitations.length > 0 && (
             <div className="mb-1 rounded border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[9.5px] text-amber-300">
               {snapshot.limitations.join(' ')}

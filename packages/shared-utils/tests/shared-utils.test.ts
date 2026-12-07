@@ -5,6 +5,8 @@ import {
   MAIN_TOOLS,
   TOOL_REGISTRY,
   clampToolbarPosition,
+  clampWorkspaceSize,
+  computeSmartWorkspacePosition,
   getDefaultToolbarPosition,
   getToolById,
   isRestrictedBrowserUrl,
@@ -23,7 +25,7 @@ describe('TOOL_REGISTRY', () => {
     expect(ids.size).toBe(21);
 
     for (const tool of TOOL_REGISTRY) {
-      if (tool.plannedPhase === 2 || tool.id === 'edit-text') {
+      if (tool.plannedPhase === 2 || tool.id === 'edit-text' || tool.id === 'assets') {
         expect(tool.status).toBe('ready');
       } else {
         expect(tool.status).toBe('planned');
@@ -53,6 +55,25 @@ describe('geometry clamping', () => {
     const defaultMobile = getDefaultToolbarPosition(mobileToolbar, mobileViewport);
     expect(defaultMobile.x).toBe(12);
     expect(defaultMobile.y).toBe(568);
+
+    const smartAbove = computeSmartWorkspacePosition(
+      { x: 366, y: 610, width: 548, height: 156 },
+      { width: 760, height: 420 },
+      desktop,
+    );
+    expect(smartAbove.y).toBe(180);
+
+    const smartBelow = computeSmartWorkspacePosition(
+      { x: 366, y: 20, width: 548, height: 156 },
+      { width: 760, height: 420 },
+      desktop,
+    );
+    expect(smartBelow.y).toBe(186);
+
+    expect(clampWorkspaceSize({ width: 9999, height: 9999 }, mobileViewport)).toEqual({
+      width: 351,
+      height: 788,
+    });
   });
 });
 
@@ -88,14 +109,25 @@ describe('settings and message validation', () => {
       minimized: true,
       position: { x: 100.6, y: 200.2 },
       activeTool: 'inspect',
+      workspacePosition: { x: 50.4, y: 80.7 },
+      workspaceSize: { width: 640.2, height: 420.9 },
+      workspaceMinimized: false,
+      workspaceMaximized: true,
     });
     expect(ui).toEqual({
       minimized: true,
       moreExpanded: null,
       position: { x: 101, y: 200 },
       activeTool: 'inspect',
+      workspacePosition: { x: 50, y: 81 },
+      workspaceSize: { width: 640, height: 421 },
+      workspaceMinimized: false,
+      workspaceMaximized: true,
     });
 
+    expect(
+      sanitizeToolbarUiState({ workspaceSize: { width: 10, height: 10 } }).workspaceSize,
+    ).toBeNull();
     expect(sanitizeToolbarUiState({ moreExpanded: true }).moreExpanded).toBe(true);
     expect(sanitizeToolbarUiState({ moreExpanded: false }).moreExpanded).toBe(false);
   });

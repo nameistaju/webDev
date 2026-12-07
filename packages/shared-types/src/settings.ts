@@ -32,6 +32,10 @@ export interface ToolbarUiState {
   readonly minimized: boolean;
   readonly moreExpanded: boolean | null;
   readonly activeTool: ToolId | null;
+  readonly workspacePosition?: ToolbarPosition | null;
+  readonly workspaceSize?: ElementDimensions | null;
+  readonly workspaceMinimized?: boolean;
+  readonly workspaceMaximized?: boolean;
 }
 
 export interface StudioStateSnapshot {

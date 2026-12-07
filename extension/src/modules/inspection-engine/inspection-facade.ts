@@ -1,7 +1,11 @@
 import type {
+  AssetDownloadItemOutcome,
+  AssetScanResult,
   ColorExtractionResult,
   DomTreeSnapshot,
   ElementInspection,
+  ExtractedAsset,
+  GltfParsedMetadata,
   HoverHighlightState,
   LayoutContainerInfo,
   LayoutScanResult,
@@ -15,6 +19,19 @@ import {
   VisibilityManager,
   getViewportRect,
 } from '../dom-engine/index.js';
+import {
+  buildAssetsCsvExport,
+  buildAssetsJsonExport,
+  download3DModelPackageZip,
+  downloadSelectedAssetsZip,
+  downloadSingleAsset,
+  inspectAndParse3DModelAsset,
+  scanPageAssets,
+  triggerBlobDownload,
+  type AssetScanOptions,
+  type Inspect3DModelResult,
+  type SelectedAssetsZipResult,
+} from './assets/index.js';
 import { extractPageColors } from './color-service.js';
 import { buildDomTreeSnapshot } from './dom-layers-service.js';
 import { buildHoverHighlight, inspectElementDetails } from './inspect-service.js';
@@ -46,6 +63,21 @@ export interface InspectionServicePort {
   clearMeasurement(): void;
   scanDomTree(): DomTreeSnapshot;
   scanLayouts(): LayoutScanResult;
+  scanAssets(options?: AssetScanOptions): Promise<AssetScanResult>;
+  downloadAsset(asset: ExtractedAsset): Promise<AssetDownloadItemOutcome>;
+  downloadAssetsZip(assets: readonly ExtractedAsset[]): Promise<SelectedAssetsZipResult>;
+  inspect3DModel(asset: ExtractedAsset, signal?: AbortSignal): Promise<Inspect3DModelResult>;
+  download3DModelPackage(
+    asset: ExtractedAsset,
+    gltf: GltfParsedMetadata,
+  ): Promise<{
+    readonly ok: boolean;
+    readonly exportedCount: number;
+    readonly outcomes: readonly AssetDownloadItemOutcome[];
+    readonly error?: string;
+  }>;
+  exportAssetsJson(result: AssetScanResult): boolean;
+  exportAssetsCsv(assets: readonly ExtractedAsset[]): boolean;
   highlightLayoutContainer(container: LayoutContainerInfo | null, showAll?: boolean): void;
   subscribeOverlay(listener: InspectionStateListener): () => void;
   refreshGeometry(): void;
@@ -71,6 +103,7 @@ export function createInspectionService(
   let allLayouts: readonly LayoutContainerInfo[] = [];
   let cachedLayouts: readonly LayoutContainerInfo[] | null = null;
   let viewportRafId: number | null = null;
+  let activeAssetScanController: AbortController | null = null;
 
   const pruneStaleRefs = () => {
     if (selectedEl && !selectedEl.isConnected) selectedEl = null;
@@ -280,6 +313,89 @@ export function createInspectionService(
       cachedLayouts = result.containers;
       return result;
     },
+    async scanAssets(options = {}) {
+      if (destroyed) {
+        return {
+          status: 'cancelled',
+          assets: [],
+          countsByCategory: {
+            'raster-image': 0,
+            svg: 0,
+            icon: 0,
+            font: 0,
+            video: 0,
+            audio: 0,
+            'background-image': 0,
+            document: 0,
+            '3d-model': 0,
+          },
+          totalOccurrences: 0,
+          totalNodesScanned: 0,
+          truncatedByLimit: false,
+          inaccessibleStylesheets: [],
+          limitations: ['Inspection service has been destroyed.'],
+          threeDFrameworks: [],
+          threeDNotices: [],
+          scannedAt: Date.now(),
+        };
+      }
+      activeAssetScanController?.abort();
+      const localController = new AbortController();
+      activeAssetScanController = localController;
+
+      const forwardAbort = () => localController.abort();
+      if (options.signal) {
+        if (options.signal.aborted) {
+          localController.abort();
+        } else {
+          options.signal.addEventListener('abort', forwardAbort, { once: true });
+        }
+      }
+
+      try {
+        return await scanPageAssets(topDocument, registry, {
+          ...options,
+          signal: localController.signal,
+        });
+      } finally {
+        options.signal?.removeEventListener('abort', forwardAbort);
+        if (activeAssetScanController === localController) {
+          activeAssetScanController = null;
+        }
+      }
+    },
+    downloadAsset(asset) {
+      return downloadSingleAsset(topDocument, asset);
+    },
+    downloadAssetsZip(assets) {
+      return downloadSelectedAssetsZip(topDocument, assets);
+    },
+    inspect3DModel(asset, signal) {
+      const origin =
+        topWindow?.location?.origin && topWindow.location.origin !== 'null'
+          ? topWindow.location.origin
+          : '';
+      return inspectAndParse3DModelAsset(asset, origin, signal);
+    },
+    download3DModelPackage(asset, gltf) {
+      return download3DModelPackageZip(topDocument, asset, gltf);
+    },
+    exportAssetsJson(result) {
+      const json = buildAssetsJsonExport(result);
+      return triggerBlobDownload(
+        topDocument,
+        'web-inspector-assets.json',
+        new Blob([json], { type: 'application/json;charset=utf-8' }),
+      );
+    },
+    exportAssetsCsv(assets) {
+      const csv = buildAssetsCsvExport(assets);
+      return triggerBlobDownload(
+        topDocument,
+        'web-inspector-assets.csv',
+        new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+      );
+    },
     highlightLayoutContainer(container, showAll = false) {
       if (destroyed) return;
       activeLayout = container;
@@ -309,6 +425,8 @@ export function createInspectionService(
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      activeAssetScanController?.abort();
+      activeAssetScanController = null;
       if (viewportRafId !== null) {
         topWindow.cancelAnimationFrame(viewportRafId);
         viewportRafId = null;
