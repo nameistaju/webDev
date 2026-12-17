@@ -47,7 +47,7 @@ export function FlexGridPanel({
             data-testid="wis-layout-show-all"
             onClick={handleToggleAll}
             className={`rounded border px-2 py-0.5 text-[10px] ${
-              showAll ? 'border-violet-500 bg-violet-500/20 text-violet-300' : btn
+              showAll ? tokens.pillActive : btn
             }`}
           >
             {showAll ? 'Hide Overlays' : 'Overlay All'}
@@ -96,8 +96,10 @@ export function FlexGridPanel({
                     <span
                       className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
                         container.kind === 'grid'
-                          ? 'bg-violet-500/20 text-violet-300'
-                          : 'bg-cyan-500/20 text-cyan-300'
+                          ? tokens.badgeAccent
+                          : isDark
+                            ? 'bg-cyan-500/20 text-cyan-300'
+                            : 'bg-cyan-100 text-cyan-800'
                       }`}
                     >
                       {container.kind}

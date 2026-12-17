@@ -1,6 +1,7 @@
 import type {
   AssetAvailabilityStatus,
   AssetDimensions,
+  AssetDiscoveryMethod,
   AssetScanProgress,
   AssetScanResult,
   AssetSourceElementMeta,
@@ -85,6 +86,41 @@ function buildSourceMeta(
   };
 }
 
+function subtypeToDiscoveryMethod(subtype: ExtractedAsset['subtype']): AssetDiscoveryMethod {
+  switch (subtype) {
+    case 'img':
+      return 'img-element';
+    case 'picture-source':
+      return 'picture-source';
+    case 'inline-svg':
+    case 'svg-icon':
+      return 'inline-svg';
+    case 'external-svg':
+      return 'external-svg';
+    case 'svg-use':
+      return 'svg-sprite-use';
+    case 'favicon':
+      return 'link-favicon';
+    case 'font-face':
+      return 'font-face';
+    case 'font-loaded':
+    case 'icon-font':
+      return 'computed-font';
+    case 'video':
+      return 'video-element';
+    case 'audio':
+      return 'audio-element';
+    case 'media-source':
+      return 'media-source';
+    case 'css-background':
+      return 'css-background';
+    case 'download-link':
+      return 'download-link';
+    default:
+      return '3d-model-ref';
+  }
+}
+
 export async function scanPageAssets(
   topDocument: Document,
   registry: DomNodeRegistry,
@@ -165,6 +201,14 @@ export async function scanPageAssets(
         byteSize,
         altOrLabel: params.altOrLabel ?? null,
         sourceElement: buildSourceMeta(element, registry, inShadowDom, inIframe),
+        discoveryMethod: subtypeToDiscoveryMethod(params.subtype),
+        usageConfidence:
+          params.subtype === 'font-loaded' || params.subtype === 'icon-font'
+            ? 'inferred'
+            : 'confirmed',
+        ...(normalized.originRelation === 'data'
+          ? { contentHash: fnv1aHash(normalized.resolvedUrl) }
+          : {}),
         occurrences: 1,
         extractedAt: scannedAt,
         status: params.status ?? 'loaded',
@@ -325,6 +369,55 @@ export async function scanPageAssets(
           altOrLabel: element.getAttribute('aria-label') || null,
           status: 'loaded',
         });
+      } else if (useHref && useHref.startsWith('#') && useHref.length > 1) {
+        const symbolId = useHref.slice(1);
+        const symbolEl = topDocument.getElementById(symbolId);
+        if (symbolEl) {
+          const tempSvg = topDocument.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          const vb = symbolEl.getAttribute('viewBox') || element.getAttribute('viewBox');
+          if (vb) tempSvg.setAttribute('viewBox', vb);
+          tempSvg.innerHTML = symbolEl.innerHTML;
+          const sanitizedSprite = sanitizeInlineSvg(tempSvg);
+          if (sanitizedSprite.markup) {
+            const contentHash = fnv1aHash(sanitizedSprite.markup);
+            const category = isIcon ? 'icon' : 'svg';
+            dedup.add(
+              {
+                id: `${category}-sprite-${contentHash}`,
+                category,
+                subtype: 'svg-use',
+                originalUrl: `inline://svg-sprite/${symbolId}`,
+                resolvedUrl: `inline://svg-sprite/${symbolId}`,
+                filename: `${symbolId}.svg`,
+                extension: 'svg',
+                mimeType: 'image/svg+xml',
+                naturalDimensions:
+                  sanitizedSprite.width && sanitizedSprite.height
+                    ? { width: sanitizedSprite.width, height: sanitizedSprite.height }
+                    : null,
+                renderedDimensions: rendered,
+                byteSize: sanitizedSprite.byteSize,
+                altOrLabel: sanitizedSprite.accessibleLabel || symbolId,
+                sourceElement: buildSourceMeta(element, registry, inShadowDom, inIframe),
+                discoveryMethod: 'svg-sprite-use',
+                usageConfidence: 'confirmed',
+                contentHash,
+                occurrences: 1,
+                extractedAt: scannedAt,
+                status: 'inline',
+                originRelation: 'inline',
+                metadata: {
+                  ...(sanitizedSprite.viewBox ? { viewBox: sanitizedSprite.viewBox } : {}),
+                  ...(sanitizedSprite.accessibleLabel
+                    ? { accessibleLabel: sanitizedSprite.accessibleLabel }
+                    : {}),
+                  inlineMarkup: sanitizedSprite.markup,
+                },
+              },
+              `sprite-${symbolId}-${contentHash}`,
+            );
+          }
+        }
       }
 
       const sanitized = sanitizeInlineSvg(element);
@@ -350,6 +443,9 @@ export async function scanPageAssets(
             byteSize: sanitized.byteSize,
             altOrLabel: sanitized.accessibleLabel,
             sourceElement: buildSourceMeta(element, registry, inShadowDom, inIframe),
+            discoveryMethod: isIcon ? 'inline-svg' : 'inline-svg',
+            usageConfidence: 'confirmed',
+            contentHash,
             occurrences: 1,
             extractedAt: scannedAt,
             status: 'inline',

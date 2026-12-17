@@ -125,6 +125,66 @@ async function runBuild() {
     },
     logLevel: 'info',
   });
+
+  // Pass 3: Lazy-injected Accessibility engine runner (ISOLATED world only via chrome.scripting.executeScript)
+  await build({
+    configFile: false,
+    root: extRoot,
+    publicDir: false,
+    resolve: { alias: sharedAlias },
+    define: {
+      __TEST__: JSON.stringify(isTest),
+      'process.env.NODE_ENV': JSON.stringify('production'),
+    },
+    build: {
+      outDir: distDir,
+      emptyOutDir: false,
+      sourcemap: isTest ? 'inline' : false,
+      minify: !isTest,
+      lib: {
+        entry: path.join(extRoot, 'src/a11y/a11y-runner.ts'),
+        name: 'WebInspectorStudioA11yRunner',
+        formats: ['iife'],
+        fileName: () => 'a11y-runner.js',
+      },
+      rollupOptions: {
+        output: {
+          codeSplitting: false,
+        },
+      },
+    },
+    logLevel: 'info',
+  });
+
+  // Pass 4: Standalone Responsive Studio Tab (immune to host-page CSP)
+  await build({
+    configFile: false,
+    root: extRoot,
+    publicDir: false,
+    resolve: { alias: sharedAlias },
+    define: {
+      __TEST__: JSON.stringify(isTest),
+      'process.env.NODE_ENV': JSON.stringify('production'),
+    },
+    build: {
+      outDir: distDir,
+      emptyOutDir: false,
+      sourcemap: isTest ? 'inline' : false,
+      minify: !isTest,
+      lib: {
+        entry: path.join(extRoot, 'src/responsive-tab/index.ts'),
+        name: 'WebInspectorStudioResponsiveTab',
+        formats: ['iife'],
+        fileName: () => 'responsive-tab.js',
+      },
+      rollupOptions: {
+        output: {
+          codeSplitting: false,
+        },
+      },
+    },
+    logLevel: 'info',
+  });
 }
 
 await runBuild();

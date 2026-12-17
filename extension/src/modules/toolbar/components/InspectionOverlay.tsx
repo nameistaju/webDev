@@ -25,7 +25,7 @@ function BoxHighlight({
   const badgeLeft = Math.max(4, Math.min(rect.x, window.innerWidth - 260));
 
   return (
-    <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none' }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1, pointerEvents: 'none' }}>
       {/* Margin overlay */}
       {boxModel &&
         (boxModel.margin.top > 0 ||

@@ -1,23 +1,31 @@
 import type {
   CaptureArtifact,
+  CaptureImageFormat,
   CaptureOptions,
   CaptureProgress,
   CaptureRegionRect,
 } from '@wis/shared-types';
 import {
+  computeMaxUnscaledHeight,
   computeSafeCanvasDimensions,
   createThumbnailDataUrl,
+  createThumbnailFromDataUrl,
   cropCanvasRegion,
   decodeDataUrlToCanvas,
+  encodeCanvasToDataUrl,
   estimateDataUrlByteSize,
+  measureDataUrlDimensions,
+  SAFE_CAPTURE_MAX_WIDTH,
 } from './image-codec.js';
 import {
   computeVerticalSliceOffsets,
   detectPrimaryScrollTarget,
   findFixedAndStickyElements,
-  hideFixedElements,
+  readActualScrollPosition,
   restoreFixedElements,
   scrollTargetTo,
+  setFixedElementsVisibility,
+  waitForVisibleImagesAndFonts,
 } from './scroll-stitcher.js';
 
 export interface CaptureExecutionHooks {
@@ -61,6 +69,11 @@ export async function executePageCapture(
   readonly artifact: CaptureArtifact;
   readonly thumbnailDataUrl: string;
 }> {
+  const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const format: CaptureImageFormat = options.format === 'jpeg' ? 'jpeg' : 'png';
+  const quality = options.quality;
+  const oversizeHandling = options.oversizeHandling ?? 'strict';
+
   const scrollTarget = detectPrimaryScrollTarget(doc, win);
   const fixedHandles =
     options.mode === 'full-page' && options.fixedHeaderHandling === 'hide-after-first'
@@ -69,6 +82,8 @@ export async function executePageCapture(
 
   const rootStyle = doc.documentElement.style;
   const prevScrollBehavior = rootStyle.scrollBehavior;
+  const elStyle = scrollTarget.element?.style;
+  const prevElScrollBehavior = elStyle?.scrollBehavior ?? '';
   const limitations: string[] = [];
 
   if (scrollTarget.kind === 'element' && scrollTarget.selector) {
@@ -77,7 +92,7 @@ export async function executePageCapture(
     );
   }
 
-  let fixedCurrentlyHidden = false;
+  let fixedTouched = false;
   let uiHidden = false;
 
   const report = (progress: CaptureProgress) => {
@@ -99,7 +114,7 @@ export async function executePageCapture(
       await waitTwoAnimationFrames(win);
     }
 
-    const dpr = Math.max(1, win.devicePixelRatio || 1);
+    const dpr = Math.max(0.5, win.devicePixelRatio || 1);
 
     if (options.mode === 'visible' || options.mode === 'region') {
       throwIfAborted(hooks.signal);
@@ -112,40 +127,77 @@ export async function executePageCapture(
       const rawDataUrl = await hooks.captureVisibleTab();
       throwIfAborted(hooks.signal);
 
-      let canvas = await decodeDataUrlToCanvas(rawDataUrl);
-      let outWidth = canvas.width;
-      let outHeight = canvas.height;
+      let finalDataUrl = rawDataUrl;
+      let finalMime: 'image/png' | 'image/jpeg' = rawDataUrl.startsWith('data:image/jpeg')
+        ? 'image/jpeg'
+        : 'image/png';
+      let outWidth = Math.max(1, Math.round(win.innerWidth * dpr));
+      let outHeight = Math.max(1, Math.round(win.innerHeight * dpr));
+      let thumbnailDataUrl = rawDataUrl;
 
-      if (options.mode === 'region') {
-        const rect: CaptureRegionRect | undefined = options.region;
-        if (!rect || rect.width < 4 || rect.height < 4) {
-          throw new Error('Selected capture region is too small');
+      if (options.mode === 'visible' && format === 'png' && finalMime === 'image/png') {
+        const measured = await measureDataUrlDimensions(rawDataUrl);
+        outWidth = measured.width;
+        outHeight = measured.height;
+        const backingScale = outWidth / Math.max(1, win.innerWidth);
+        if (Math.abs(backingScale - dpr) > 0.15) {
+          limitations.push(
+            `Chrome captureVisibleTab produced ${outWidth}×${outHeight} px (${backingScale.toFixed(2)}x backing scale while window.devicePixelRatio=${dpr}x). Use High-Res Companion for true isolated HiDPI rendering.`,
+          );
         }
-        report({
-          stage: 'cropping',
-          currentSlice: 1,
-          totalSlices: 1,
-          message: 'Cropping selected region…',
-        });
-        const scaleX = canvas.width / Math.max(1, win.innerWidth);
-        const scaleY = canvas.height / Math.max(1, win.innerHeight);
-        canvas = cropCanvasRegion(
-          canvas,
-          rect.x * scaleX,
-          rect.y * scaleY,
-          rect.width * scaleX,
-          rect.height * scaleY,
-        );
-        outWidth = canvas.width;
-        outHeight = canvas.height;
+        thumbnailDataUrl = await createThumbnailFromDataUrl(rawDataUrl);
+      } else {
+        let canvas = await decodeDataUrlToCanvas(rawDataUrl);
+        try {
+          if (options.mode === 'region') {
+            const rect: CaptureRegionRect | undefined = options.region;
+            if (!rect || rect.width < 4 || rect.height < 4) {
+              throw new Error('Selected capture region is too small');
+            }
+            report({
+              stage: 'cropping',
+              currentSlice: 1,
+              totalSlices: 1,
+              message: 'Cropping selected region…',
+            });
+            // Map CSS pixels using exact captured-pixel-to-CSS-viewport ratio to prevent DPR double scaling.
+            const scaleX = canvas.width / Math.max(1, win.innerWidth);
+            const scaleY = canvas.height / Math.max(1, win.innerHeight);
+            const cropped = cropCanvasRegion(
+              canvas,
+              rect.x * scaleX,
+              rect.y * scaleY,
+              rect.width * scaleX,
+              rect.height * scaleY,
+            );
+            canvas.width = 0;
+            canvas.height = 0;
+            canvas = cropped;
+          }
+
+          outWidth = canvas.width;
+          outHeight = canvas.height;
+          const encoded = encodeCanvasToDataUrl(canvas, format, quality);
+          finalDataUrl = encoded.dataUrl;
+          finalMime = encoded.mimeType;
+          thumbnailDataUrl = createThumbnailDataUrl(canvas);
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
       }
 
-      const finalDataUrl = canvas.toDataURL('image/png');
-      const thumbnailDataUrl = createThumbnailDataUrl(canvas);
       const id =
         typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : `cap-${Date.now().toString(36)}`;
+
+      const elapsedMs = Math.max(
+        1,
+        Math.round(
+          (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt,
+        ),
+      );
 
       const artifact: CaptureArtifact = {
         id,
@@ -165,7 +217,14 @@ export async function executePageCapture(
         fixedElementsHidden: 0,
         scrollContainerSelector: null,
         limitations,
-        mimeType: 'image/png',
+        mimeType: finalMime,
+        backend: 'extension-tab',
+        isComplete: true,
+        exceededSafeLimits: false,
+        intendedWidth: outWidth,
+        intendedHeight: outHeight,
+        captureDurationMs: elapsedMs,
+        memoryEstimateBytes: outWidth * outHeight * 4,
         dataUrl: finalDataUrl,
       };
       report({
@@ -177,157 +236,297 @@ export async function executePageCapture(
       return { artifact, thumbnailDataUrl };
     }
 
-    // Full-page scroll and stitch mode
+    // Full-page streaming scroll and stitch mode
     rootStyle.scrollBehavior = 'instant';
-    const offsets = computeVerticalSliceOffsets(
+    if (elStyle) {
+      elStyle.scrollBehavior = 'instant';
+    }
+    const overlapPx =
+      scrollTarget.scrollHeight > scrollTarget.clientHeight ? (options.tileOverlapPx ?? 48) : 0;
+    const allOffsets = computeVerticalSliceOffsets(
       scrollTarget.scrollHeight,
       scrollTarget.clientHeight,
+      overlapPx,
+      36,
     );
-    if (scrollTarget.scrollHeight > scrollTarget.clientHeight * 24) {
+
+    const maxCapturedCssBottom =
+      (allOffsets[allOffsets.length - 1] ?? 0) + scrollTarget.clientHeight;
+    let isComplete = maxCapturedCssBottom >= scrollTarget.scrollHeight - 2;
+    if (!isComplete) {
       limitations.push(
-        `Very tall page capped at ${offsets.length} viewport slices (${scrollTarget.clientHeight * 24} CSS px height) to protect browser canvas memory.`,
+        `Very tall page capped at ${allOffsets.length} slices (${maxCapturedCssBottom} of ${scrollTarget.scrollHeight} CSS px height) to protect browser memory.`,
       );
     }
 
-    const slices: { readonly offsetY: number; readonly canvas: HTMLCanvasElement }[] = [];
-    for (let i = 0; i < offsets.length; i += 1) {
-      throwIfAborted(hooks.signal);
-      const offsetY = offsets[i] ?? 0;
+    let stitchedCanvas: HTMLCanvasElement | null = null;
+    let stitchCtx: CanvasRenderingContext2D | null = null;
+    let scaleX = dpr;
+    let scaleY = dpr;
+    let cropSourceX = 0;
+    let cropSourceY = 0;
+    let targetRawWidth = Math.round(win.innerWidth * dpr);
+    let targetRawHeight = Math.round(scrollTarget.scrollHeight * dpr);
+    let stitchScale = 1;
+    let canvasWidth = targetRawWidth;
+    let canvasHeight = targetRawHeight;
+    let downscaled = false;
+    let exceededSafeLimits = false;
+    let suggestedScale: number | undefined;
+    let coveredDocBottomPx = 0;
+    let capturedSliceCount = 0;
+    let lazyTimedOutTotal = 0;
+    let activeOffsets = allOffsets;
 
-      if (i === 1 && fixedHandles.length > 0 && !fixedCurrentlyHidden) {
-        hideFixedElements(fixedHandles);
-        fixedCurrentlyHidden = true;
+    try {
+      for (let i = 0; i < activeOffsets.length; i += 1) {
+        throwIfAborted(hooks.signal);
+        const offsetY = activeOffsets[i] ?? 0;
+
+        if (fixedHandles.length > 0) {
+          fixedTouched = true;
+          const isFirst = i === 0;
+          const isLast = i === activeOffsets.length - 1;
+          setFixedElementsVisibility(fixedHandles, {
+            top: isFirst,
+            bottom: activeOffsets.length === 1 || (isLast && isComplete),
+            floating: activeOffsets.length === 1,
+          });
+        }
+
+        scrollTargetTo(scrollTarget, scrollTarget.initialScrollLeft, offsetY);
+        report({
+          stage: 'capturing-slices',
+          currentSlice: i + 1,
+          totalSlices: activeOffsets.length,
+          message: `Capturing slice ${i + 1} of ${activeOffsets.length}…`,
+        });
+
+        await waitTwoAnimationFrames(win);
+        throwIfAborted(hooks.signal);
+        const lazyWait = await waitForVisibleImagesAndFonts(doc, win, hooks.signal, 750);
+        lazyTimedOutTotal += lazyWait.timedOutCount;
+        await waitForPaintAndSettle(win, i === 0 ? 40 : 100);
+        throwIfAborted(hooks.signal);
+
+        const actualScroll = readActualScrollPosition(scrollTarget, win);
+        const sliceUrl = await hooks.captureVisibleTab();
+        throwIfAborted(hooks.signal);
+
+        const sliceCanvas = await decodeDataUrlToCanvas(sliceUrl);
+        try {
+          capturedSliceCount += 1;
+          if (!stitchedCanvas || !stitchCtx) {
+            scaleX = sliceCanvas.width / Math.max(1, win.innerWidth);
+            scaleY = sliceCanvas.height / Math.max(1, win.innerHeight);
+            if (Math.abs(scaleX - dpr) > 0.15) {
+              limitations.push(
+                `Chrome captureVisibleTab produced ${sliceCanvas.width}×${sliceCanvas.height} px tiles (${scaleX.toFixed(2)}x backing scale while window.devicePixelRatio=${dpr}x).`,
+              );
+            }
+            cropSourceX =
+              scrollTarget.kind === 'element'
+                ? Math.round(scrollTarget.targetRect.left * scaleX)
+                : 0;
+            cropSourceY =
+              scrollTarget.kind === 'element'
+                ? Math.round(scrollTarget.targetRect.top * scaleY)
+                : 0;
+            targetRawWidth =
+              scrollTarget.kind === 'element'
+                ? Math.round(scrollTarget.targetRect.width * scaleX)
+                : sliceCanvas.width;
+            targetRawHeight = Math.round(scrollTarget.scrollHeight * scaleY);
+
+            const maxUnscaledHeight = computeMaxUnscaledHeight(
+              Math.min(targetRawWidth, SAFE_CAPTURE_MAX_WIDTH),
+            );
+            const scaledProposal = computeSafeCanvasDimensions(targetRawWidth, targetRawHeight);
+
+            if (scaledProposal.downscaled) {
+              exceededSafeLimits = true;
+              if (oversizeHandling === 'downscale') {
+                stitchScale = scaledProposal.scale;
+                canvasWidth = scaledProposal.width;
+                canvasHeight = scaledProposal.height;
+                downscaled = true;
+                limitations.push(
+                  `Full-page stitch scaled from ${targetRawWidth}×${targetRawHeight} to ${canvasWidth}×${canvasHeight} px to fit within single-canvas memory bounds.`,
+                );
+              } else {
+                // Strict default: preserve 100% physical sharpness without silent width narrowing.
+                stitchScale = 1;
+                downscaled = false;
+                suggestedScale = scaledProposal.scale;
+                canvasWidth = Math.min(targetRawWidth, SAFE_CAPTURE_MAX_WIDTH);
+                canvasHeight = Math.min(targetRawHeight, maxUnscaledHeight);
+                if (targetRawHeight > canvasHeight || targetRawWidth > canvasWidth) {
+                  isComplete = false;
+                  const safeCssHeight = canvasHeight / Math.max(0.1, scaleY);
+                  activeOffsets = activeOffsets.filter(
+                    (off, idx) => idx === 0 || off < safeCssHeight,
+                  );
+                  limitations.push(
+                    `Page (${targetRawWidth}×${targetRawHeight} px) exceeds single-canvas safe bounds; captured at full 1:1 native sharpness up to ${canvasWidth}×${canvasHeight} px without silent downscaling. Use Scaled Alternative (${scaledProposal.width}×${scaledProposal.height} px) for full height.`,
+                  );
+                }
+              }
+            } else {
+              canvasWidth = targetRawWidth;
+              canvasHeight = targetRawHeight;
+            }
+
+            stitchedCanvas = document.createElement('canvas');
+            stitchedCanvas.width = canvasWidth;
+            stitchedCanvas.height = canvasHeight;
+            stitchCtx = stitchedCanvas.getContext('2d');
+            if (!stitchCtx) {
+              throw new Error('2D canvas context unavailable for stitching');
+            }
+            stitchCtx.imageSmoothingEnabled = downscaled;
+            if (downscaled) {
+              stitchCtx.imageSmoothingQuality = 'high';
+            }
+          }
+
+          const sliceSrcW =
+            scrollTarget.kind === 'element'
+              ? Math.max(1, Math.min(sliceCanvas.width - cropSourceX, targetRawWidth))
+              : sliceCanvas.width;
+          const sliceSrcH =
+            scrollTarget.kind === 'element'
+              ? Math.max(
+                  1,
+                  Math.min(
+                    sliceCanvas.height - cropSourceY,
+                    Math.round(scrollTarget.clientHeight * scaleY),
+                  ),
+                )
+              : sliceCanvas.height;
+
+          const sliceDocTopPx = Math.max(0, Math.round(actualScroll.top * scaleY));
+          const overlapPhysicalPx = i === 0 ? 0 : Math.max(0, coveredDocBottomPx - sliceDocTopPx);
+          const unscaledMaxReach = Math.ceil(canvasHeight / Math.max(0.05, stitchScale));
+          const remainingDestUnscaled = Math.max(
+            0,
+            unscaledMaxReach - (sliceDocTopPx + overlapPhysicalPx),
+          );
+          const drawSrcH = Math.max(
+            0,
+            Math.min(sliceSrcH - overlapPhysicalPx, remainingDestUnscaled),
+          );
+
+          if (drawSrcH > 0) {
+            const destY = Math.round((sliceDocTopPx + overlapPhysicalPx) * stitchScale);
+            const destW = Math.max(1, Math.min(canvasWidth, Math.round(sliceSrcW * stitchScale)));
+            const destH = Math.max(
+              1,
+              Math.min(canvasHeight - destY, Math.round(drawSrcH * stitchScale)),
+            );
+            stitchCtx.drawImage(
+              sliceCanvas,
+              cropSourceX,
+              cropSourceY + overlapPhysicalPx,
+              Math.min(sliceSrcW, sliceCanvas.width - cropSourceX),
+              drawSrcH,
+              0,
+              destY,
+              destW,
+              destH,
+            );
+            coveredDocBottomPx = Math.max(
+              coveredDocBottomPx,
+              sliceDocTopPx + overlapPhysicalPx + drawSrcH,
+            );
+          }
+        } finally {
+          sliceCanvas.width = 0;
+          sliceCanvas.height = 0;
+        }
       }
 
-      scrollTargetTo(scrollTarget, scrollTarget.initialScrollLeft, offsetY);
+      if (!stitchedCanvas) {
+        throw new Error('No screenshot slices captured');
+      }
+
+      if (lazyTimedOutTotal > 0) {
+        limitations.push(
+          `${lazyTimedOutTotal} lazy image(s) did not finish loading within the 750ms per-slice timeout.`,
+        );
+      }
+
       report({
-        stage: 'capturing-slices',
-        currentSlice: i + 1,
-        totalSlices: offsets.length,
-        message: `Capturing slice ${i + 1} of ${offsets.length}…`,
+        stage: 'stitching',
+        currentSlice: capturedSliceCount,
+        totalSlices: activeOffsets.length,
+        message: 'Encoding final full-page screenshot…',
       });
-      await waitForPaintAndSettle(win, i === 0 ? 50 : 120);
-      throwIfAborted(hooks.signal);
 
-      const sliceUrl = await hooks.captureVisibleTab();
-      throwIfAborted(hooks.signal);
-      const sliceCanvas = await decodeDataUrlToCanvas(sliceUrl);
-      slices.push({ offsetY, canvas: sliceCanvas });
-    }
+      const encoded = encodeCanvasToDataUrl(stitchedCanvas, format, quality);
+      const thumbnailDataUrl = createThumbnailDataUrl(stitchedCanvas);
+      const finalWidth = stitchedCanvas.width;
+      const finalHeight = stitchedCanvas.height;
+      stitchedCanvas.width = 0;
+      stitchedCanvas.height = 0;
+      stitchedCanvas = null;
 
-    report({
-      stage: 'stitching',
-      currentSlice: offsets.length,
-      totalSlices: offsets.length,
-      message: `Stitching ${slices.length} slice(s)…`,
-    });
+      const id =
+        typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `cap-${Date.now().toString(36)}`;
 
-    const firstCanvas = slices[0]?.canvas;
-    if (!firstCanvas) {
-      throw new Error('No screenshot slices captured');
-    }
-
-    const scaleX = firstCanvas.width / Math.max(1, win.innerWidth);
-    const scaleY = firstCanvas.height / Math.max(1, win.innerHeight);
-
-    const cropSourceX =
-      scrollTarget.kind === 'element' ? Math.round(scrollTarget.targetRect.left * scaleX) : 0;
-    const cropSourceY =
-      scrollTarget.kind === 'element' ? Math.round(scrollTarget.targetRect.top * scaleY) : 0;
-    const targetRawWidth =
-      scrollTarget.kind === 'element'
-        ? Math.round(scrollTarget.targetRect.width * scaleX)
-        : firstCanvas.width;
-    const targetRawHeight = Math.round(scrollTarget.scrollHeight * scaleY);
-
-    const safeDims = computeSafeCanvasDimensions(targetRawWidth, targetRawHeight);
-    if (safeDims.downscaled) {
-      limitations.push(
-        `Full-page stitch downscaled from ${targetRawWidth}×${targetRawHeight} to ${safeDims.width}×${safeDims.height} px within browser canvas limits.`,
+      const elapsedMs = Math.max(
+        1,
+        Math.round(
+          (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt,
+        ),
       );
+
+      const artifact: CaptureArtifact = {
+        id,
+        label: options.label?.trim() || buildCaptureLabel('full-page', doc.title),
+        mode: 'full-page',
+        url: win.location.href,
+        title: doc.title || win.location.hostname || 'Untitled page',
+        width: finalWidth,
+        height: finalHeight,
+        viewportWidth: win.innerWidth,
+        viewportHeight: win.innerHeight,
+        devicePixelRatio: dpr,
+        byteSize: estimateDataUrlByteSize(encoded.dataUrl),
+        createdAt: new Date().toISOString(),
+        sliceCount: capturedSliceCount,
+        downscaled,
+        fixedElementsHidden: fixedHandles.length,
+        scrollContainerSelector: scrollTarget.selector,
+        limitations,
+        mimeType: encoded.mimeType,
+        backend: 'extension-tab',
+        isComplete,
+        exceededSafeLimits,
+        intendedWidth: targetRawWidth,
+        intendedHeight: targetRawHeight,
+        ...(suggestedScale !== undefined ? { suggestedScale } : {}),
+        captureDurationMs: elapsedMs,
+        memoryEstimateBytes: finalWidth * finalHeight * 4,
+        dataUrl: encoded.dataUrl,
+      };
+
+      report({
+        stage: 'complete',
+        currentSlice: capturedSliceCount,
+        totalSlices: capturedSliceCount,
+        message: isComplete ? 'Full-page capture complete.' : 'Partial native capture complete.',
+      });
+      return { artifact, thumbnailDataUrl };
+    } finally {
+      if (stitchedCanvas) {
+        stitchedCanvas.width = 0;
+        stitchedCanvas.height = 0;
+      }
     }
-
-    const stitchedCanvas = document.createElement('canvas');
-    stitchedCanvas.width = safeDims.width;
-    stitchedCanvas.height = safeDims.height;
-    const ctx = stitchedCanvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('2D canvas context unavailable for stitching');
-    }
-
-    for (const slice of slices) {
-      const sliceSrcW =
-        scrollTarget.kind === 'element'
-          ? Math.min(slice.canvas.width - cropSourceX, targetRawWidth)
-          : slice.canvas.width;
-      const sliceSrcH =
-        scrollTarget.kind === 'element'
-          ? Math.min(
-              slice.canvas.height - cropSourceY,
-              Math.round(scrollTarget.clientHeight * scaleY),
-            )
-          : slice.canvas.height;
-      const destY = Math.round(slice.offsetY * scaleY * safeDims.scale);
-      const destW = Math.round(sliceSrcW * safeDims.scale);
-      const destH = Math.round(sliceSrcH * safeDims.scale);
-
-      ctx.drawImage(
-        slice.canvas,
-        cropSourceX,
-        cropSourceY,
-        sliceSrcW,
-        sliceSrcH,
-        0,
-        destY,
-        destW,
-        destH,
-      );
-      // Help GC release intermediate slice surfaces promptly
-      slice.canvas.width = 0;
-      slice.canvas.height = 0;
-    }
-
-    const finalDataUrl = stitchedCanvas.toDataURL('image/png');
-    const thumbnailDataUrl = createThumbnailDataUrl(stitchedCanvas);
-    stitchedCanvas.width = 0;
-    stitchedCanvas.height = 0;
-
-    const id =
-      typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `cap-${Date.now().toString(36)}`;
-
-    const artifact: CaptureArtifact = {
-      id,
-      label: options.label?.trim() || buildCaptureLabel('full-page', doc.title),
-      mode: 'full-page',
-      url: win.location.href,
-      title: doc.title || win.location.hostname || 'Untitled page',
-      width: safeDims.width,
-      height: safeDims.height,
-      viewportWidth: win.innerWidth,
-      viewportHeight: win.innerHeight,
-      devicePixelRatio: dpr,
-      byteSize: estimateDataUrlByteSize(finalDataUrl),
-      createdAt: new Date().toISOString(),
-      sliceCount: slices.length,
-      downscaled: safeDims.downscaled,
-      fixedElementsHidden: fixedHandles.length,
-      scrollContainerSelector: scrollTarget.selector,
-      limitations,
-      mimeType: 'image/png',
-      dataUrl: finalDataUrl,
-    };
-
-    report({
-      stage: 'complete',
-      currentSlice: slices.length,
-      totalSlices: slices.length,
-      message: 'Full-page capture complete.',
-    });
-    return { artifact, thumbnailDataUrl };
   } finally {
-    if (fixedCurrentlyHidden) {
+    if (fixedTouched) {
       restoreFixedElements(fixedHandles);
     }
     scrollTargetTo(scrollTarget, scrollTarget.initialScrollLeft, scrollTarget.initialScrollTop);
@@ -335,6 +534,13 @@ export async function executePageCapture(
       rootStyle.scrollBehavior = prevScrollBehavior;
     } else {
       rootStyle.removeProperty('scroll-behavior');
+    }
+    if (elStyle) {
+      if (prevElScrollBehavior) {
+        elStyle.scrollBehavior = prevElScrollBehavior;
+      } else {
+        elStyle.removeProperty('scroll-behavior');
+      }
     }
     if (uiHidden && hooks.setStudioUiVisible) {
       hooks.setStudioUiVisible(true);

@@ -4,8 +4,22 @@ import type {
   ElementInspection,
   ValidationResult,
 } from '@wis/shared-types';
-import { ChevronRight, Copy, Crosshair, Eye, EyeOff, RotateCcw } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import {
+  BookOpen,
+  ChevronRight,
+  Copy,
+  Crosshair,
+  Eye,
+  EyeOff,
+  RotateCcw,
+  Sparkles,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { generateSectionRecreationPrompt } from '../../../design-system-engine/index.js';
+import {
+  detectElementVocabulary,
+  translatePlainEnglishToPrompt,
+} from '../../../semantic-vocabulary/index.js';
 import { getStudioTokens } from '../../styles/tokens.js';
 import { copyText } from '../../utils/clipboard.js';
 import { EditHistoryBar } from './EditHistoryBar.js';
@@ -35,6 +49,7 @@ interface InspectPanelProps {
   readonly onRedo: () => void;
   readonly onResetElement: () => void;
   readonly onResetPage: () => void;
+  readonly onGenerateEffectBrief?: () => void;
 }
 
 export function InspectPanel({
@@ -55,11 +70,26 @@ export function InspectPanel({
   onRedo,
   onResetElement,
   onResetPage,
+  onGenerateEffectBrief,
 }: InspectPanelProps) {
   const [cssFilter, setCssFilter] = useState('');
+  const [intentQuery, setIntentQuery] = useState('');
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+
+  const detectedTerms = useMemo(
+    () => (inspection ? detectElementVocabulary(inspection) : []),
+    [inspection],
+  );
+
+  const intentTranslation = useMemo(() => {
+    if (!inspection || !intentQuery.trim()) return null;
+    return translatePlainEnglishToPrompt(intentQuery, {
+      selector: inspection.selector,
+      measuredSize: `${Math.round(inspection.rect.width)}×${Math.round(inspection.rect.height)}px`,
+    });
+  }, [inspection, intentQuery]);
 
   useEffect(() => {
     return () => {
@@ -98,7 +128,7 @@ export function InspectPanel({
             data-testid="wis-inspect-pick-btn"
             onClick={onTogglePicker}
             className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-medium transition ${
-              isPicking ? 'border-violet-500 bg-violet-500/20 text-violet-300' : btn
+              isPicking ? tokens.pillActive : btn
             }`}
           >
             <Crosshair className="h-3 w-3" aria-hidden="true" />
@@ -133,6 +163,19 @@ export function InspectPanel({
           >
             <RotateCcw className="h-3 w-3" aria-hidden="true" />
           </button>
+
+          {inspection && onGenerateEffectBrief && (
+            <button
+              type="button"
+              data-testid="wis-inspect-recreate-effect"
+              onClick={onGenerateEffectBrief}
+              title="Generate Antigravity Recreate Effect Brief & Prompt"
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-medium ${tokens.btnPrimary}`}
+            >
+              <Sparkles className="h-3 w-3" aria-hidden="true" />
+              <span>Recreate Effect</span>
+            </button>
+          )}
         </div>
 
         {copiedLabel && (
@@ -204,6 +247,23 @@ export function InspectPanel({
             <div className="flex flex-wrap gap-1">
               <button
                 type="button"
+                data-testid="wis-inspect-recreate-section"
+                onClick={() =>
+                  void notifyCopy(
+                    'Section Prompt',
+                    generateSectionRecreationPrompt(
+                      inspection,
+                      typeof document !== 'undefined' ? document : undefined,
+                    ),
+                  )
+                }
+                title="Copy a focused AI prompt to recreate just this selected section"
+                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[9.5px] font-semibold ${tokens.btnPrimary}`}
+              >
+                <Sparkles className="h-2.5 w-2.5" aria-hidden="true" /> Recreate Section
+              </button>
+              <button
+                type="button"
                 data-testid="wis-copy-selector"
                 onClick={() => void notifyCopy('selector', inspection.selector)}
                 className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9.5px] ${btn}`}
@@ -271,7 +331,7 @@ export function InspectPanel({
                 data-testid={`wis-inspect-tab-${id}`}
                 onClick={() => onTabChange(id)}
                 className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
-                  activeTab === id ? 'border-violet-500/70 bg-violet-500/20 text-violet-300' : btn
+                  activeTab === id ? tokens.pillActive : btn
                 }`}
               >
                 {label}
@@ -284,7 +344,7 @@ export function InspectPanel({
             {inspection.limitations.length > 0 && (
               <div
                 data-testid="wis-inspect-limitations"
-                className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-300"
+                className={`rounded border px-2 py-1 text-[10px] ${tokens.bannerWarning}`}
               >
                 {inspection.limitations.join(' ')}
               </div>
@@ -315,6 +375,99 @@ export function InspectPanel({
                       /{inspection.boxModel.padding.bottom}/{inspection.boxModel.padding.left}
                     </div>
                   </div>
+                </div>
+
+                {/* Detected UI Vocabulary Pills (Click to copy precision prompt) */}
+                {detectedTerms.length > 0 && (
+                  <div
+                    data-testid="wis-inspect-vocab"
+                    className={`space-y-1.5 rounded-lg border p-2 ${
+                      isDark ? 'border-white/10 bg-zinc-900/50' : 'border-zinc-200 bg-zinc-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="inline-flex items-center gap-1 font-semibold">
+                        <BookOpen className="h-3 w-3 text-violet-400" aria-hidden="true" />
+                        UI Vocabulary
+                      </span>
+                      <span className={muted}>Click pill to copy prompt</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {detectedTerms.map((item) => (
+                        <button
+                          key={item.entry.id}
+                          type="button"
+                          data-testid={`wis-vocab-pill-${item.entry.id}`}
+                          title={`${item.entry.definition}\nEvidence: ${item.evidence}\nClick to copy AI prompt`}
+                          onClick={() => void notifyCopy(item.entry.term, item.prompt)}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9.5px] font-medium transition ${
+                            item.severity === 'hint'
+                              ? 'border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                              : isDark
+                                ? 'border-violet-500/35 bg-violet-500/15 text-violet-200 hover:bg-violet-500/25'
+                                : 'border-violet-300 bg-violet-50 text-violet-700 hover:bg-violet-100'
+                          }`}
+                        >
+                          <span>{item.entry.term}</span>
+                          <Copy className="h-2.5 w-2.5 opacity-70" aria-hidden="true" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Plain-English to Pro Prompt Translator */}
+                <div
+                  data-testid="wis-inspect-prompt-translator"
+                  className={`space-y-1.5 rounded-lg border p-2 ${
+                    isDark ? 'border-white/10 bg-zinc-900/40' : 'border-zinc-200 bg-zinc-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="inline-flex items-center gap-1 font-semibold">
+                      <Sparkles className="h-3 w-3 text-violet-400" aria-hidden="true" />
+                      Prompt Translator
+                    </span>
+                    <span className={muted}>Plain English → UI Term</span>
+                  </div>
+                  <input
+                    type="text"
+                    data-testid="wis-inspect-intent-input"
+                    value={intentQuery}
+                    onChange={(e) => setIntentQuery(e.target.value)}
+                    placeholder='e.g. "easier to click", "make it glow", "less flat"'
+                    className={`w-full rounded-md border px-2 py-1 text-[10.5px] outline-none ${tokens.input}`}
+                  />
+                  {intentTranslation && (
+                    <div className="space-y-1.5 pt-0.5">
+                      {intentTranslation.matches.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {intentTranslation.matches.slice(0, 3).map((m) => (
+                            <span
+                              key={m.entry.id}
+                              className={`rounded-full px-1.5 py-0.5 text-[9px] font-medium ${tokens.badgeAccent}`}
+                            >
+                              {m.entry.term}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div
+                        data-testid="wis-inspect-translated-prompt"
+                        className={`rounded border p-1.5 font-mono text-[9.5px] leading-relaxed ${tokens.cardSurface}`}
+                      >
+                        {intentTranslation.proPrompt}
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="wis-inspect-copy-translated"
+                        onClick={() => void notifyCopy('Pro Prompt', intentTranslation.proPrompt)}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[9.5px] font-semibold ${tokens.btnPrimary}`}
+                      >
+                        <Copy className="h-2.5 w-2.5" aria-hidden="true" /> Copy Pro Prompt
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Parent & Children navigation */}

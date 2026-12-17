@@ -12,6 +12,7 @@ export default tseslint.config(
       '**/test-results/**',
       '**/playwright-report/**',
       'extension/scripts/**',
+      'companion/scripts/**',
     ],
   },
   js.configs.recommended,
@@ -24,7 +25,7 @@ export default tseslint.config(
     languageOptions: {
       parserOptions: {
         projectService: {
-          allowDefaultProject: ['vitest.config.ts'],
+          allowDefaultProject: ['vitest.config.ts', 'vitest.setup.ts'],
         },
         tsconfigRootDir: import.meta.dirname,
       },
@@ -110,7 +111,12 @@ export default tseslint.config(
     },
   },
   {
-    files: ['extension/tests/**/*.ts', 'extension/playwright.config.ts', 'vitest.config.ts'],
+    files: [
+      'extension/tests/**/*.ts',
+      'extension/playwright.config.ts',
+      'vitest.config.ts',
+      'vitest.setup.ts',
+    ],
     languageOptions: {
       globals: {
         ...globals.node,

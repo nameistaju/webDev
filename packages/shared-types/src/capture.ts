@@ -4,6 +4,10 @@ export type CaptureImageFormat = 'png' | 'jpeg';
 
 export type FixedHeaderHandling = 'hide-after-first' | 'keep-all';
 
+export type CaptureBackend = 'extension-tab' | 'companion-playwright';
+
+export type CaptureOversizeHandling = 'strict' | 'downscale';
+
 export interface CaptureRegionRect {
   readonly x: number;
   readonly y: number;
@@ -15,8 +19,41 @@ export interface CaptureOptions {
   readonly mode: CaptureMode;
   readonly hideStudioUi: boolean;
   readonly fixedHeaderHandling: FixedHeaderHandling;
+  readonly format?: CaptureImageFormat;
+  readonly quality?: number;
+  readonly oversizeHandling?: CaptureOversizeHandling;
+  readonly tileOverlapPx?: number;
   readonly region?: CaptureRegionRect;
   readonly label?: string;
+}
+
+export interface CompanionCaptureRequest {
+  readonly url: string;
+  readonly mode: 'visible' | 'full-page';
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  readonly deviceScaleFactor: number;
+  readonly format: CaptureImageFormat;
+  readonly quality?: number;
+  readonly allowPrivateNetworks?: boolean;
+}
+
+export interface CompanionCaptureResult {
+  readonly url: string;
+  readonly title: string;
+  readonly mode: 'visible' | 'full-page';
+  readonly width: number;
+  readonly height: number;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  readonly deviceScaleFactor: number;
+  readonly mimeType: 'image/png' | 'image/jpeg';
+  readonly byteSize: number;
+  readonly isComplete: boolean;
+  readonly downscaled: boolean;
+  readonly captureDurationMs: number;
+  readonly limitations: readonly string[];
+  readonly dataUrl: string;
 }
 
 export interface CaptureProgress {
@@ -52,6 +89,15 @@ export interface CaptureMetadata {
   readonly fixedElementsHidden: number;
   readonly scrollContainerSelector: string | null;
   readonly limitations: readonly string[];
+  readonly mimeType?: 'image/png' | 'image/jpeg';
+  readonly backend?: CaptureBackend;
+  readonly isComplete?: boolean;
+  readonly exceededSafeLimits?: boolean;
+  readonly intendedWidth?: number;
+  readonly intendedHeight?: number;
+  readonly suggestedScale?: number;
+  readonly captureDurationMs?: number;
+  readonly memoryEstimateBytes?: number;
 }
 
 export interface CaptureArtifact extends CaptureMetadata {
@@ -93,15 +139,45 @@ export interface ResponsivePreset {
   readonly builtIn: boolean;
 }
 
+export type ResponsiveLayoutArrangement = 'side-by-side' | 'grid' | 'free';
+
+export interface ResponsiveDeviceInstance {
+  readonly instanceId: string;
+  readonly presetId: string;
+  readonly name: string;
+  readonly width: number;
+  readonly height: number;
+  readonly category: 'mobile' | 'tablet' | 'laptop' | 'desktop' | 'custom';
+  readonly rotated: boolean;
+  readonly zoomPct: number;
+  readonly x: number;
+  readonly y: number;
+}
+
 export type ResponsiveIssueSeverity = 'error' | 'warning' | 'info';
 
+export type ResponsiveIssueCertainty = 'confirmed' | 'heuristic';
+
 export type ResponsiveIssueKind =
-  'horizontal-overflow' | 'out-of-bounds' | 'clipped-text' | 'small-touch-target';
+  | 'horizontal-overflow'
+  | 'out-of-bounds'
+  | 'oversized-image'
+  | 'fixed-width-layout'
+  | 'text-overflow'
+  | 'clipped-text'
+  | 'small-touch-target'
+  | 'flex-wrap-issue'
+  | 'grid-overflow'
+  | 'fixed-sticky-overlap';
 
 export interface ResponsiveLayoutIssue {
   readonly id: string;
   readonly kind: ResponsiveIssueKind;
   readonly severity: ResponsiveIssueSeverity;
+  readonly certainty?: ResponsiveIssueCertainty;
+  readonly suggestedFix?: string;
+  readonly viewportWidth?: number;
+  readonly viewportHeight?: number;
   readonly nodeId: string;
   readonly selector: string;
   readonly tagName: string;
@@ -136,12 +212,22 @@ export interface ResponsiveAuditResult {
   readonly hasHorizontalOverflow: boolean;
   readonly issues: readonly ResponsiveLayoutIssue[];
   readonly breakpoints: readonly ResponsiveBreakpointHit[];
+  readonly unreadableCrossOriginCount?: number;
   readonly capturedAt: string;
   readonly limitations: readonly string[];
 }
 
+export interface DisplayWorkArea {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface WindowBoundsInfo {
   readonly windowId: number;
+  readonly left?: number;
+  readonly top?: number;
   readonly width: number;
   readonly height: number;
   readonly state: 'normal' | 'minimized' | 'maximized' | 'fullscreen' | 'locked-fullscreen';
@@ -162,6 +248,8 @@ export interface VisualDiffImageRef {
   readonly byteSize: number;
   readonly createdAt: string;
   readonly url?: string;
+  readonly devicePixelRatio?: number;
+  readonly backend?: CaptureBackend;
   readonly dataUrl: string;
 }
 

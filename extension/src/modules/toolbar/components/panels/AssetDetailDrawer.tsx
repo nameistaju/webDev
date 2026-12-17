@@ -36,6 +36,7 @@ interface AssetDetailDrawerProps {
   readonly loading3D: boolean;
   readonly expanded3D: boolean;
   readonly isDark: boolean;
+  readonly isSelected?: boolean;
   readonly formatBytes: (bytes: number | null) => string;
   readonly isSafeHttpUrl: (url: string) => boolean;
   readonly onCopyUrl: (asset: ExtractedAsset) => void;
@@ -43,6 +44,9 @@ interface AssetDetailDrawerProps {
   readonly onCancel3DLoad: () => void;
   readonly onToggleExpand3D: () => void;
   readonly onDownload3DPackage: (asset: ExtractedAsset) => void;
+  readonly onInspectSourceElement?: (nodeId: string) => void;
+  readonly onToggleSelect?: (assetId: string) => void;
+  readonly onSaveToCollection?: (asset: ExtractedAsset) => void;
   readonly onClose: () => void;
 }
 
@@ -52,6 +56,7 @@ export function AssetDetailDrawer({
   loading3D,
   expanded3D,
   isDark,
+  isSelected,
   formatBytes,
   isSafeHttpUrl,
   onCopyUrl,
@@ -59,12 +64,16 @@ export function AssetDetailDrawer({
   onCancel3DLoad,
   onToggleExpand3D,
   onDownload3DPackage,
+  onInspectSourceElement,
+  onToggleSelect,
+  onSaveToCollection,
   onClose,
 }: AssetDetailDrawerProps) {
   const tokens = getStudioTokens(isDark);
   const drawerRef = useRef<HTMLElement | null>(null);
   const [imgError, setImgError] = useState(false);
-  const [copiedAction, setCopiedAction] = useState<'url' | 'svg' | 'font' | null>(null);
+  const [imageZoom, setImageZoom] = useState<'fit' | 0.5 | 1 | 2>('fit');
+  const [copiedAction, setCopiedAction] = useState<'url' | 'svg' | 'font' | 'meta' | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -85,7 +94,7 @@ export function AssetDetailDrawer({
   const effectiveByteSize = inspected3D?.byteSize ?? asset.byteSize;
   const formatLabel = getAssetFormatLabel(asset);
 
-  const scheduleCopiedReset = (kind: 'url' | 'svg' | 'font') => {
+  const scheduleCopiedReset = (kind: 'url' | 'svg' | 'font' | 'meta') => {
     setCopiedAction(kind);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
@@ -134,14 +143,38 @@ export function AssetDetailDrawer({
       const safeUri = toSafeSvgPreviewDataUri(asset.metadata.inlineMarkup);
       if (safeUri) {
         return (
-          <div
-            className={`flex h-40 w-full items-center justify-center overflow-hidden rounded-lg border p-3 ${tokens.divider} ${tokens.checkerboardClass}`}
-          >
-            <img
-              src={safeUri}
-              alt={asset.altOrLabel ?? asset.filename}
-              className="max-h-full max-w-full object-contain"
-            />
+          <div className="space-y-1">
+            <div className="flex items-center justify-end gap-1">
+              {(['fit', 0.5, 1, 2] as const).map((z) => (
+                <button
+                  key={String(z)}
+                  type="button"
+                  data-testid={`wis-detail-zoom-${z}`}
+                  onClick={() => setImageZoom(z)}
+                  className={`rounded border px-1.5 py-0.5 font-mono text-[9px] ${
+                    imageZoom === z ? tokens.pillActive : tokens.btn
+                  }`}
+                >
+                  {z === 'fit' ? 'Fit' : `${z}×`}
+                </button>
+              ))}
+            </div>
+            <div
+              className={`flex h-40 w-full items-center justify-center overflow-auto rounded-lg border p-3 ${tokens.divider} ${tokens.checkerboardClass}`}
+            >
+              <img
+                src={safeUri}
+                alt={asset.altOrLabel ?? asset.filename}
+                style={
+                  imageZoom === 'fit'
+                    ? undefined
+                    : { transform: `scale(${imageZoom})`, transformOrigin: 'center center' }
+                }
+                className={
+                  imageZoom === 'fit' ? 'max-h-full max-w-full object-contain' : 'object-contain'
+                }
+              />
+            </div>
           </div>
         );
       }
@@ -156,15 +189,39 @@ export function AssetDetailDrawer({
       canRenderMediaSrc(asset.resolvedUrl)
     ) {
       return (
-        <div
-          className={`flex h-40 w-full items-center justify-center overflow-hidden rounded-lg border p-3 ${tokens.divider} ${tokens.checkerboardClass}`}
-        >
-          <img
-            src={asset.resolvedUrl}
-            alt={asset.altOrLabel ?? asset.filename}
-            onError={() => setImgError(true)}
-            className="max-h-full max-w-full object-contain"
-          />
+        <div className="space-y-1">
+          <div className="flex items-center justify-end gap-1">
+            {(['fit', 0.5, 1, 2] as const).map((z) => (
+              <button
+                key={String(z)}
+                type="button"
+                data-testid={`wis-detail-zoom-${z}`}
+                onClick={() => setImageZoom(z)}
+                className={`rounded border px-1.5 py-0.5 font-mono text-[9px] ${
+                  imageZoom === z ? tokens.pillActive : tokens.btn
+                }`}
+              >
+                {z === 'fit' ? 'Fit' : `${z}×`}
+              </button>
+            ))}
+          </div>
+          <div
+            className={`flex h-40 w-full items-center justify-center overflow-auto rounded-lg border p-3 ${tokens.divider} ${tokens.checkerboardClass}`}
+          >
+            <img
+              src={asset.resolvedUrl}
+              alt={asset.altOrLabel ?? asset.filename}
+              onError={() => setImgError(true)}
+              style={
+                imageZoom === 'fit'
+                  ? undefined
+                  : { transform: `scale(${imageZoom})`, transformOrigin: 'center center' }
+              }
+              className={
+                imageZoom === 'fit' ? 'max-h-full max-w-full object-contain' : 'object-contain'
+              }
+            />
+          </div>
         </div>
       );
     }
@@ -345,6 +402,81 @@ export function AssetDetailDrawer({
 
         <button
           type="button"
+          data-testid="wis-detail-copy-meta"
+          onClick={() => {
+            const metaPayload = JSON.stringify(
+              {
+                id: asset.id,
+                category: asset.category,
+                subtype: asset.subtype,
+                filename: asset.filename,
+                resolvedUrl: asset.resolvedUrl,
+                mimeType: asset.mimeType,
+                dimensions: dims,
+                byteSize: effectiveByteSize,
+                discoveryMethod: asset.discoveryMethod ?? asset.subtype,
+                usageConfidence: asset.usageConfidence ?? 'confirmed',
+                occurrences: asset.occurrences,
+                selector: asset.sourceElement.selector,
+              },
+              null,
+              2,
+            );
+            void copyText(metaPayload, drawerRef.current?.getRootNode()).then((ok) => {
+              if (ok) scheduleCopiedReset('meta');
+            });
+          }}
+          className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-medium transition ${tokens.btn}`}
+        >
+          {copiedAction === 'meta' ? (
+            <Check className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+          ) : (
+            <Copy className="h-3 w-3" aria-hidden="true" />
+          )}
+          {copiedAction === 'meta' ? 'Copied Meta' : 'Copy Meta'}
+        </button>
+
+        {asset.sourceElement.nodeId && onInspectSourceElement && (
+          <button
+            type="button"
+            data-testid="wis-detail-inspect-node"
+            onClick={() => {
+              if (asset.sourceElement.nodeId) {
+                onInspectSourceElement(asset.sourceElement.nodeId);
+              }
+            }}
+            className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-medium transition ${tokens.btn}`}
+          >
+            Inspect Element
+          </button>
+        )}
+
+        {onToggleSelect && (
+          <button
+            type="button"
+            data-testid="wis-detail-toggle-select"
+            onClick={() => onToggleSelect(asset.id)}
+            className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-medium transition ${
+              isSelected ? tokens.pillActive : tokens.btn
+            }`}
+          >
+            {isSelected ? 'Selected ✓' : 'Select'}
+          </button>
+        )}
+
+        {onSaveToCollection && (
+          <button
+            type="button"
+            data-testid="wis-detail-save-collection"
+            onClick={() => onSaveToCollection(asset)}
+            className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-medium transition ${tokens.btn}`}
+          >
+            Save to Collection
+          </button>
+        )}
+
+        <button
+          type="button"
           data-testid="wis-detail-download"
           disabled={!dlCheck.supported}
           title={dlCheck.reason ?? 'Download asset file'}
@@ -486,6 +618,37 @@ export function AssetDetailDrawer({
             {asset.sourceElement.inIframe ? ' · iframe' : ''}
           </dd>
         </div>
+
+        <div>
+          <dt className={`text-[9px] font-medium uppercase ${tokens.textMuted}`}>
+            Discovery &amp; Confidence
+          </dt>
+          <dd className="font-mono text-[9.5px]">
+            {asset.discoveryMethod ?? asset.subtype} ·{' '}
+            <span
+              className={
+                asset.usageConfidence === 'inferred' ? 'text-amber-300' : 'text-emerald-400'
+              }
+            >
+              {asset.usageConfidence ?? 'confirmed'}
+            </span>
+          </dd>
+        </div>
+
+        {asset.additionalUsageRefs && asset.additionalUsageRefs.length > 1 && (
+          <div data-testid="wis-detail-usage-refs">
+            <dt className={`text-[9px] font-medium uppercase ${tokens.textMuted}`}>
+              All Usage Selectors ({asset.additionalUsageRefs.length})
+            </dt>
+            <dd className="mt-0.5 space-y-0.5 font-mono text-[9px]">
+              {asset.additionalUsageRefs.slice(0, 6).map((ref) => (
+                <div key={ref.selector} className="truncate">
+                  {ref.selector}
+                </div>
+              ))}
+            </dd>
+          </div>
+        )}
       </dl>
     </aside>
   );

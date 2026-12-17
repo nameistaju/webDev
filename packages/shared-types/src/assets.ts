@@ -133,6 +133,34 @@ export interface AssetDimensions {
   readonly height: number;
 }
 
+export type AssetDiscoveryMethod =
+  | 'img-element'
+  | 'picture-source'
+  | 'css-background'
+  | 'inline-svg'
+  | 'external-svg'
+  | 'svg-sprite-use'
+  | 'font-face'
+  | 'computed-font'
+  | 'video-element'
+  | 'audio-element'
+  | 'media-source'
+  | 'link-favicon'
+  | 'download-link'
+  | '3d-model-ref'
+  | 'resource-timing';
+
+export type AssetUsageConfidence = 'confirmed' | 'inferred';
+
+export interface AssetUsageReference {
+  readonly selector: string;
+  readonly nodeId?: string;
+  readonly tagName: string;
+  readonly discoveryMethod?: AssetDiscoveryMethod;
+  readonly inShadowDom: boolean;
+  readonly inIframe: boolean;
+}
+
 export interface AssetSourceElementMeta {
   readonly tagName: string;
   readonly selector: string;
@@ -179,6 +207,10 @@ export interface ExtractedAsset {
   readonly byteSize: number | null;
   readonly altOrLabel: string | null;
   readonly sourceElement: AssetSourceElementMeta;
+  readonly additionalUsageRefs?: readonly AssetUsageReference[];
+  readonly discoveryMethod?: AssetDiscoveryMethod;
+  readonly usageConfidence?: AssetUsageConfidence;
+  readonly contentHash?: string;
   readonly occurrences: number;
   readonly extractedAt: number;
   readonly status: AssetAvailabilityStatus;
@@ -192,6 +224,8 @@ export type AssetSortBy =
 export type AssetDimensionBucket = 'all' | 'large' | 'medium' | 'small' | 'unknown';
 export type AssetFileSizeBucket = 'all' | 'known' | 'lt50kb' | '50kb-500kb' | 'gt500kb';
 export type AssetDuplicateFilter = 'all' | 'duplicates' | 'unique';
+export type AssetOriginScopeFilter = 'all' | 'inline' | 'external';
+export type AssetStatusScopeFilter = 'all' | 'downloadable' | 'failed';
 
 export interface AssetFilterCriteria {
   readonly category: AssetCategory | 'all';
@@ -201,7 +235,52 @@ export interface AssetFilterCriteria {
   readonly dimensionBucket?: AssetDimensionBucket;
   readonly fileSizeBucket?: AssetFileSizeBucket;
   readonly duplicateStatus?: AssetDuplicateFilter;
+  readonly originScope?: AssetOriginScopeFilter;
+  readonly statusScope?: AssetStatusScopeFilter;
   readonly onlyLoaded?: boolean;
+}
+
+export interface AssetDuplicateGroup {
+  readonly groupId: string;
+  readonly matchKind: 'exact-url' | 'normalized-url' | 'content-hash' | 'multi-dom-reference';
+  readonly keyLabel: string;
+  readonly assetIds: readonly string[];
+  readonly totalOccurrences: number;
+  readonly selectors: readonly string[];
+}
+
+export type AssetStorageOriginType = 'url-reference' | 'downloaded-local' | 'cached-preview';
+
+export interface StoredAssetRecord {
+  readonly id: string;
+  readonly asset: ExtractedAsset;
+  readonly storageOriginType: AssetStorageOriginType;
+  readonly savedAt: string;
+  readonly byteSize: number;
+  readonly hasOfflineBytes: boolean;
+  readonly cachedDataUrl?: string;
+}
+
+export interface AssetCollection {
+  readonly id: string;
+  readonly name: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly assetIds: readonly string[];
+}
+
+export interface AssetLibraryStorageQuotaInfo {
+  readonly collectionCount: number;
+  readonly savedAssetCount: number;
+  readonly cachedPreviewCount: number;
+  readonly totalBytes: number;
+  readonly maxBytes: number;
+}
+
+export interface AssetLibraryStorageState {
+  readonly collections: readonly AssetCollection[];
+  readonly savedAssets: readonly StoredAssetRecord[];
+  readonly quota: AssetLibraryStorageQuotaInfo;
 }
 
 export type AssetScanStatus = 'idle' | 'scanning' | 'completed' | 'cancelled' | 'error';

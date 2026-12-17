@@ -369,12 +369,15 @@ export function DesignSystemPanel({
         ) : (
           <>
             {data.limitations.length > 0 && (
-              <div
+              <details
                 data-testid="wis-ds-limitations"
-                className={`rounded-md border px-2.5 py-1.5 text-[10px] ${tokens.bannerWarning}`}
+                className={`shrink-0 rounded-md border px-2.5 py-0.5 text-[10px] ${tokens.bannerWarning}`}
               >
-                <strong>Incomplete extraction notice:</strong> {data.limitations.join(' ')}
-              </div>
+                <summary className="cursor-pointer font-medium select-none">
+                  Incomplete extraction notice ({data.limitations.length}) — click for details
+                </summary>
+                <div className="pt-1">{data.limitations.join(' ')}</div>
+              </details>
             )}
 
             <div

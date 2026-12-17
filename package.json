@@ -5,12 +5,15 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "extension"
+    "extension",
+    "companion"
   ],
   "scripts": {
     "build": "npm --workspace=extension run build",
+    "build:companion": "npm --workspace=companion run build",
+    "build:all": "npm run build && npm run build:companion",
     "build:test": "npm --workspace=extension run build:test",
-    "typecheck": "npm --workspace=packages/shared-types run typecheck && npm --workspace=packages/shared-utils run typecheck && npm --workspace=extension run typecheck",
+    "typecheck": "npm --workspace=packages/shared-types run typecheck && npm --workspace=packages/shared-utils run typecheck && npm --workspace=extension run typecheck && npm --workspace=companion run typecheck",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

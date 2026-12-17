@@ -1,12 +1,18 @@
+import { formatBytes } from '@wis/shared-utils';
 import type {
   AssetCategory,
+  AssetCollection,
   AssetDimensionBucket,
   AssetDuplicateFilter,
+  AssetDuplicateGroup,
   AssetDownloadItemOutcome,
   AssetFileSizeBucket,
+  AssetLibraryStorageState,
+  AssetOriginScopeFilter,
   AssetScanProgress,
   AssetScanResult,
   AssetSortBy,
+  AssetStatusScopeFilter,
   ExtractedAsset,
   GltfParsedMetadata,
   ThreeDVerificationStatus,
@@ -16,23 +22,29 @@ import {
   Box,
   CheckSquare,
   Copy,
+  Database,
   Download,
   ExternalLink,
   Eye,
   FileText,
   Film,
+  FolderPlus,
   Grid,
   Image as ImageIcon,
   List,
   Music,
+  Palette,
   RefreshCw,
   Search,
+  Settings,
   Square,
+  Trash2,
   Type,
   XCircle,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  buildDuplicateGroups,
   canAttemptAssetDownload,
   collectAvailableFormats,
   filterAndSortAssets,
@@ -40,6 +52,8 @@ import {
   toSafeSvgPreviewDataUri,
   type Inspect3DModelResult,
   type SelectedAssetsZipResult,
+  type ZipExportOptions,
+  type ZipExportProgress,
 } from '../../../inspection-engine/index.js';
 import { getStudioTokens } from '../../styles/tokens.js';
 import { copyText } from '../../utils/clipboard.js';
@@ -50,6 +64,9 @@ interface AssetLibraryPanelProps {
   readonly progress: AssetScanProgress | null;
   readonly isScanning: boolean;
   readonly isDark: boolean;
+  readonly workspaceMode?: 'compact' | 'library';
+  readonly pageUrl?: string;
+  readonly collectionsState?: AssetLibraryStorageState | null;
   readonly onRegisterEscapeHandler?: (handler: (() => boolean) | null) => void;
   readonly onRescan: () => void;
   readonly onCancelScan: () => void;
@@ -67,9 +84,31 @@ interface AssetLibraryPanelProps {
     readonly outcomes: readonly AssetDownloadItemOutcome[];
     readonly error?: string;
   }>;
-  readonly onExportJson: (result: AssetScanResult) => boolean;
+  readonly onExportJson: (
+    result: AssetScanResult,
+    extra?: {
+      readonly collections?: readonly AssetCollection[];
+      readonly duplicateGroups?: readonly AssetDuplicateGroup[];
+    },
+  ) => boolean;
   readonly onExportCsv: (assets: readonly ExtractedAsset[]) => boolean;
-  readonly onDownloadZip: (assets: readonly ExtractedAsset[]) => Promise<SelectedAssetsZipResult>;
+  readonly onDownloadZip: (
+    assets: readonly ExtractedAsset[],
+    options?: ZipExportOptions,
+  ) => Promise<SelectedAssetsZipResult>;
+  readonly onCreateCollection?: (name: string) => Promise<void>;
+  readonly onRenameCollection?: (id: string, name: string) => Promise<void>;
+  readonly onDeleteCollection?: (id: string) => Promise<void>;
+  readonly onSaveAssetsToCollection?: (
+    collectionId: string,
+    assets: readonly ExtractedAsset[],
+    cachePreview: boolean,
+  ) => Promise<void>;
+  readonly onRemoveAssetFromCollection?: (collectionId: string, assetId: string) => Promise<void>;
+  readonly onDeleteStoredAssetRecord?: (assetId: string) => Promise<void>;
+  readonly onClearAssetCache?: () => Promise<void>;
+  readonly onInspectNode?: (nodeId: string) => void;
+  readonly onOpenDesignSystem?: () => void;
 }
 
 const CATEGORY_TABS: readonly { readonly id: AssetCategory | 'all'; readonly label: string }[] = [
@@ -94,13 +133,6 @@ const DIMENSION_FILTERS: readonly { readonly id: AssetDimensionBucket; readonly 
   ];
 
 const PAGE_WINDOW_SIZE = 60;
-
-function formatBytes(bytes: number | null): string {
-  if (bytes === null || !Number.isFinite(bytes)) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
 
 function isSafeHttpUrl(url: string): boolean {
   return url.startsWith('http://') || url.startsWith('https://');
@@ -136,6 +168,9 @@ export function AssetLibraryPanel({
   progress,
   isScanning,
   isDark,
+  workspaceMode = 'compact',
+  pageUrl,
+  collectionsState,
   onRegisterEscapeHandler,
   onRescan,
   onCancelScan,
@@ -145,20 +180,44 @@ export function AssetLibraryPanel({
   onExportJson,
   onExportCsv,
   onDownloadZip,
+  onCreateCollection,
+  onRenameCollection,
+  onDeleteCollection,
+  onSaveAssetsToCollection,
+  onRemoveAssetFromCollection,
+  onDeleteStoredAssetRecord,
+  onClearAssetCache,
+  onInspectNode,
+  onOpenDesignSystem,
 }: AssetLibraryPanelProps) {
   const tokens = useMemo(() => getStudioTokens(isDark), [isDark]);
+
+  const [activeTab, setActiveTab] = useState<'browser' | 'duplicates' | 'collections' | 'storage'>(
+    'browser',
+  );
+  const [librarySettingsOpen, setLibrarySettingsOpen] = useState(false);
+  const [organizeZipByCategory, setOrganizeZipByCategory] = useState(workspaceMode === 'library');
+  const [cachePreviewsOnSave, setCachePreviewsOnSave] = useState(true);
+  const [newCollectionName, setNewCollectionName] = useState('');
+  const [activeCollectionId, setActiveCollectionId] = useState<string>('');
+  const [renamingCollectionId, setRenamingCollectionId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
 
   const [category, setCategory] = useState<AssetCategory | 'all'>('all');
   const [formatFilter, setFormatFilter] = useState<string>('all');
   const [dimensionBucket, setDimensionBucket] = useState<AssetDimensionBucket>('all');
   const [fileSizeBucket, setFileSizeBucket] = useState<AssetFileSizeBucket>('all');
   const [duplicateStatus, setDuplicateStatus] = useState<AssetDuplicateFilter>('all');
+  const [originScope, setOriginScope] = useState<AssetOriginScopeFilter>('all');
+  const [statusScope, setStatusScope] = useState<AssetStatusScopeFilter>('all');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [sortBy, setSortBy] = useState<AssetSortBy>('occurrences');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
   const [isZipping, setIsZipping] = useState(false);
+  const [zipProgress, setZipProgress] = useState<ZipExportProgress | null>(null);
+  const zipAbortRef = useRef<AbortController | null>(null);
   const [renderLimit, setRenderLimit] = useState(PAGE_WINDOW_SIZE);
 
   // Detail Drawer & 3D Viewer state
@@ -187,6 +246,7 @@ export function AssetLibraryPanel({
         window.clearTimeout(feedbackTimer.current);
       }
       abort3DRef.current?.abort();
+      zipAbortRef.current?.abort();
     };
   }, []);
 
@@ -239,6 +299,26 @@ export function AssetLibraryPanel({
     [result],
   );
 
+  const duplicateGroups = useMemo(
+    () => (result ? buildDuplicateGroups(result.assets) : []),
+    [result],
+  );
+
+  const downloadableAssetsCount = useMemo(
+    () =>
+      (result?.assets ?? []).filter(
+        (a) => canAttemptAssetDownload(a).supported && a.status !== 'error',
+      ).length,
+    [result],
+  );
+
+  const failedAssetsCount = useMemo(
+    () =>
+      (result?.assets ?? []).filter((a) => a.status === 'error' || a.status === 'restricted')
+        .length,
+    [result],
+  );
+
   const filteredAssets = useMemo(() => {
     if (!result) return [];
     return filterAndSortAssets(result.assets, {
@@ -249,6 +329,8 @@ export function AssetLibraryPanel({
       dimensionBucket,
       fileSizeBucket,
       duplicateStatus,
+      originScope,
+      statusScope,
     });
   }, [
     category,
@@ -257,8 +339,10 @@ export function AssetLibraryPanel({
     duplicateStatus,
     fileSizeBucket,
     formatFilter,
+    originScope,
     result,
     sortBy,
+    statusScope,
   ]);
 
   const visibleAssets = useMemo(
@@ -343,13 +427,69 @@ export function AssetLibraryPanel({
     setSelectedIds({});
   };
 
+  const handleInvertVisibleSelection = () => {
+    const next = { ...selectedIds };
+    for (const item of filteredAssets) {
+      if (next[item.id]) delete next[item.id];
+      else next[item.id] = true;
+    }
+    setSelectedIds(next);
+  };
+
+  const handleSelectCurrentCategory = () => {
+    if (!result) return;
+    const targets =
+      category === 'all' ? result.assets : result.assets.filter((a) => a.category === category);
+    const next = { ...selectedIds };
+    for (const item of targets) next[item.id] = true;
+    setSelectedIds(next);
+  };
+
+  const resolvedTargetCollectionId = useMemo(() => {
+    const list = collectionsState?.collections ?? [];
+    if (activeCollectionId && list.some((c) => c.id === activeCollectionId)) {
+      return activeCollectionId;
+    }
+    return list[0]?.id ?? '';
+  }, [activeCollectionId, collectionsState?.collections]);
+
+  const handleSaveTargetsToCollection = async (items: readonly ExtractedAsset[]) => {
+    if (!onSaveAssetsToCollection || !onCreateCollection || items.length === 0) return;
+    const colId = resolvedTargetCollectionId;
+    if (!colId) {
+      await onCreateCollection('Saved Assets');
+      showBanner(
+        true,
+        'Created "Saved Assets" collection — click Save again or manage in Collections.',
+      );
+      return;
+    }
+    await onSaveAssetsToCollection(colId, items, cachePreviewsOnSave);
+    showBanner(true, `Saved ${items.length} asset(s) to collection.`);
+  };
+
   const handleExportZip = async (itemsOverride?: readonly ExtractedAsset[]) => {
     const targets = itemsOverride ?? (selectedAssets.length > 0 ? selectedAssets : filteredAssets);
     if (targets.length === 0 || isZipping) return;
+    zipAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    zipAbortRef.current = ctrl;
     setIsZipping(true);
+    setZipProgress({
+      completed: 0,
+      total: targets.length,
+      failedCount: 0,
+      currentFilename: targets[0]?.filename ?? '',
+    });
     try {
-      const zipOutcome = await onDownloadZip(targets);
-      if (zipOutcome.ok) {
+      const zipOutcome = await onDownloadZip(targets, {
+        organizeByCategory: organizeZipByCategory,
+        signal: ctrl.signal,
+        onProgress: (p) => setZipProgress(p),
+      });
+      if (zipOutcome.cancelled) {
+        showBanner(false, zipOutcome.error ?? 'ZIP export cancelled.');
+      } else if (zipOutcome.ok) {
         const failed = zipOutcome.outcomes.filter((o) => !o.ok);
         if (failed.length > 0 || zipOutcome.partialFailure) {
           const summary = failed
@@ -373,7 +513,11 @@ export function AssetLibraryPanel({
         showBanner(false, zipOutcome.error ?? 'ZIP export failed');
       }
     } finally {
+      if (zipAbortRef.current === ctrl) {
+        zipAbortRef.current = null;
+      }
       setIsZipping(false);
+      setZipProgress(null);
     }
   };
 
@@ -529,69 +673,117 @@ export function AssetLibraryPanel({
     <div
       ref={panelRootRef}
       data-testid="wis-panel-assets"
-      className="flex min-h-0 flex-1 flex-col gap-2.5 text-[11px]"
+      className="flex min-h-0 flex-1 flex-col gap-1.5 text-[11px]"
     >
-      {/* Top Studio Action Bar (Section 4) */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            data-testid="wis-assets-summary"
-            className={`text-[11px] font-medium ${tokens.textSecondary}`}
-          >
+      {/* Top Compact Bar: Sub-tabs + Summary + Actions */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5">
+        <div
+          className="flex flex-wrap items-center gap-1"
+          role="tablist"
+          aria-label="Asset workspace tabs"
+        >
+          {(
+            [
+              { id: 'browser', label: `Browser (${filteredAssets.length})` },
+              { id: 'duplicates', label: `Duplicates (${duplicateGroups.length})` },
+              {
+                id: 'collections',
+                label: `Collections (${collectionsState?.collections.length ?? 0})`,
+              },
+              { id: 'storage', label: 'Storage' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              data-testid={`wis-assets-tab-${tab.id}`}
+              onClick={() => setActiveTab(tab.id)}
+              className={`rounded-md border px-2 py-0.5 text-[10px] font-medium ${
+                activeTab === tab.id ? tokens.pillActive : tokens.btn
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+          <span data-testid="wis-assets-summary" className={`ml-1 text-[10px] ${tokens.textMuted}`}>
             {isScanning && progress
               ? `Scanning ${progress.scannedNodes}/${progress.totalNodes} (${progress.foundAssets} found)`
               : result?.status === 'cancelled'
                 ? 'Scan cancelled'
-                : `${filteredAssets.length} of ${totalUnique} assets · ${result?.totalOccurrences ?? 0} refs`}
+                : `${filteredAssets.length}/${totalUnique} · ${result?.totalOccurrences ?? 0} refs · ${downloadableAssetsCount} ok · ${failedAssetsCount} failed`}
           </span>
+        </div>
 
+        <div className="flex flex-wrap items-center gap-1">
+          {workspaceMode === 'library' && onOpenDesignSystem && (
+            <button
+              type="button"
+              data-testid="wis-assets-open-ds"
+              onClick={onOpenDesignSystem}
+              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${tokens.btn}`}
+            >
+              <Palette className="h-3 w-3" aria-hidden="true" /> Tokens
+            </button>
+          )}
+          {workspaceMode === 'library' && (
+            <button
+              type="button"
+              data-testid="wis-assets-settings-toggle"
+              aria-expanded={librarySettingsOpen}
+              onClick={() => setLibrarySettingsOpen((v) => !v)}
+              title="Asset Library Settings"
+              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${librarySettingsOpen ? tokens.pillActive : tokens.btn}`}
+            >
+              <Settings className="h-3 w-3" aria-hidden="true" />
+            </button>
+          )}
           {isScanning ? (
             <button
               type="button"
               data-testid="wis-assets-cancel"
               onClick={onCancelScan}
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium transition ${tokens.bannerWarning}`}
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${tokens.bannerWarning}`}
             >
-              <XCircle className="h-3 w-3" aria-hidden="true" /> Cancel Scan
+              <XCircle className="h-3 w-3" aria-hidden="true" /> Cancel
             </button>
           ) : (
             <button
               type="button"
               data-testid="wis-assets-rescan"
               onClick={onRescan}
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium transition ${tokens.btn}`}
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${tokens.btn}`}
             >
               <RefreshCw className="h-3 w-3" aria-hidden="true" /> Rescan
             </button>
           )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             data-testid="wis-assets-copy-urls"
             disabled={copyTargets.length === 0}
             onClick={() => void handleCopyMultipleUrls(copyTargets)}
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium transition ${tokens.btn}`}
+            className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition ${tokens.btn}`}
           >
-            <Copy className="h-3 w-3" aria-hidden="true" /> Copy URLs
+            <Copy className="h-3 w-3" aria-hidden="true" /> URLs
           </button>
-
           <button
             type="button"
             data-testid="wis-assets-export-json"
             disabled={!result || result.assets.length === 0}
             onClick={() => {
               if (result) {
-                const ok = onExportJson(result);
+                const ok = onExportJson(result, {
+                  collections: collectionsState?.collections ?? [],
+                  duplicateGroups,
+                });
                 showBanner(ok, ok ? 'Exported JSON metadata' : 'JSON download unavailable');
               }
             }}
-            className={`rounded-md border px-2 py-1 text-[10px] font-medium transition ${tokens.btn}`}
+            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition ${tokens.btn}`}
           >
             JSON
           </button>
-
           <button
             type="button"
             data-testid="wis-assets-export-csv"
@@ -603,26 +795,84 @@ export function AssetLibraryPanel({
                 ok ? `Exported ${filteredAssets.length} row(s) to CSV` : 'CSV download unavailable',
               );
             }}
-            className={`rounded-md border px-2 py-1 text-[10px] font-medium transition ${tokens.btn}`}
+            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition ${tokens.btn}`}
           >
             CSV
           </button>
-
           <button
             type="button"
             data-testid="wis-assets-export-zip"
             disabled={zipTargets.length === 0 || isZipping}
             onClick={() => void handleExportZip()}
-            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[10px] font-semibold transition ${tokens.btnPrimary}`}
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${tokens.btnPrimary}`}
           >
             <Archive className="h-3 w-3" aria-hidden="true" />
             {isZipping ? 'Zipping...' : `ZIP ${zipTargets.length}`}
           </button>
+          {isZipping && (
+            <button
+              type="button"
+              data-testid="wis-assets-cancel-zip"
+              onClick={() => zipAbortRef.current?.abort()}
+              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${tokens.bannerWarning}`}
+            >
+              Cancel
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Category Pills with Live Counts */}
-      <div className="flex flex-wrap gap-1" role="group" aria-label="Asset categories">
+      {workspaceMode === 'library' && (
+        <div data-testid="wis-asset-library-header" className="hidden" aria-hidden="true">
+          {pageUrl ?? ''}
+        </div>
+      )}
+
+      {librarySettingsOpen && (
+        <div
+          data-testid="wis-assets-settings"
+          className={`flex shrink-0 flex-wrap items-center gap-3 rounded-lg border px-2.5 py-1 text-[10px] ${tokens.subtleSurface}`}
+        >
+          <label className="inline-flex cursor-pointer items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={organizeZipByCategory}
+              onChange={(e) => setOrganizeZipByCategory(e.target.checked)}
+            />
+            <span>Organize ZIP into category subfolders</span>
+          </label>
+          <label className="inline-flex cursor-pointer items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={cachePreviewsOnSave}
+              onChange={(e) => setCachePreviewsOnSave(e.target.checked)}
+            />
+            <span>Cache small previews in IndexedDB</span>
+          </label>
+        </div>
+      )}
+
+      {isZipping && zipProgress && (
+        <div
+          data-testid="wis-assets-zip-progress"
+          className={`flex shrink-0 items-center justify-between rounded border px-2.5 py-1 text-[10px] ${tokens.subtleSurface}`}
+        >
+          <span>
+            Packaging ZIP: {zipProgress.completed}/{zipProgress.total} (
+            {zipProgress.currentFilename})
+          </span>
+          {zipProgress.failedCount > 0 && (
+            <span className="text-amber-300">{zipProgress.failedCount} failed</span>
+          )}
+        </div>
+      )}
+
+      {/* Single-Line Scrollable Category Strip */}
+      <div
+        className="wis-dock-scroll flex shrink-0 flex-nowrap items-center gap-1 overflow-x-auto pb-0.5"
+        role="group"
+        aria-label="Asset categories"
+      >
         {CATEGORY_TABS.map((tab) => {
           const count = tab.id === 'all' ? totalUnique : (result?.countsByCategory[tab.id] ?? 0);
           const active = category === tab.id;
@@ -636,7 +886,7 @@ export function AssetLibraryPanel({
                 setCategory(tab.id);
                 setRenderLimit(PAGE_WINDOW_SIZE);
               }}
-              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
+              className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
                 active ? tokens.pillActive : tokens.btn
               }`}
             >
@@ -646,62 +896,8 @@ export function AssetLibraryPanel({
         })}
       </div>
 
-      {/* Format & Dimension Filter Strip + Search / Sort / File Size / Duplicates */}
-      <div className="space-y-1.5">
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          {/* File Format Filter Chips */}
-          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="File formats">
-            <button
-              type="button"
-              data-testid="wis-assets-fmt-all"
-              aria-pressed={formatFilter === 'all'}
-              onClick={() => setFormatFilter('all')}
-              className={`rounded-full border px-2 py-0.5 text-[9.5px] font-medium transition ${
-                formatFilter === 'all' ? tokens.pillActive : tokens.btn
-              }`}
-            >
-              All
-            </button>
-            {availableFormats.map((fmt) => (
-              <button
-                key={fmt}
-                type="button"
-                data-testid={`wis-assets-fmt-${fmt.toLowerCase()}`}
-                aria-pressed={formatFilter === fmt}
-                onClick={() => setFormatFilter((prev) => (prev === fmt ? 'all' : fmt))}
-                className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-medium transition ${
-                  formatFilter === fmt ? tokens.pillActive : tokens.btn
-                }`}
-              >
-                {fmt}
-              </button>
-            ))}
-          </div>
-
-          {/* Dimension Size Buckets */}
-          <div
-            className="flex flex-wrap items-center gap-1"
-            role="group"
-            aria-label="Image dimensions"
-          >
-            {DIMENSION_FILTERS.map((bucket) => (
-              <button
-                key={bucket.id}
-                type="button"
-                data-testid={`wis-assets-dim-${bucket.id}`}
-                aria-pressed={dimensionBucket === bucket.id}
-                onClick={() => setDimensionBucket(bucket.id)}
-                className={`rounded-full border px-2 py-0.5 text-[9.5px] font-medium transition ${
-                  dimensionBucket === bucket.id ? tokens.pillActive : tokens.btn
-                }`}
-              >
-                {bucket.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Search, Sort, Known File Size, Duplicate Filter, Select All, View Toggle */}
+      {/* Compact Search + Sort + View + Collapsible Advanced Filters */}
+      <div className="shrink-0 space-y-1">
         <div className="flex flex-wrap items-center gap-1.5">
           <div className="relative min-w-[160px] flex-1">
             <Search
@@ -734,34 +930,6 @@ export function AssetLibraryPanel({
             <option value="size">Sort: File size</option>
           </select>
 
-          {hasKnownFileSizes && (
-            <select
-              data-testid="wis-assets-filesize-filter"
-              aria-label="Filter by known file size"
-              value={fileSizeBucket}
-              onChange={(e) => setFileSizeBucket(e.target.value as AssetFileSizeBucket)}
-              className={`rounded-md border px-1.5 py-1 text-[10px] outline-none ${tokens.input}`}
-            >
-              <option value="all">Size: All</option>
-              <option value="known">Size: Known only</option>
-              <option value="lt50kb">&lt; 50 KB</option>
-              <option value="50kb-500kb">50–500 KB</option>
-              <option value="gt500kb">&gt; 500 KB</option>
-            </select>
-          )}
-
-          <select
-            data-testid="wis-assets-duplicate-filter"
-            aria-label="Filter by duplicate status"
-            value={duplicateStatus}
-            onChange={(e) => setDuplicateStatus(e.target.value as AssetDuplicateFilter)}
-            className={`rounded-md border px-1.5 py-1 text-[10px] outline-none ${tokens.input}`}
-          >
-            <option value="all">Duplicates: All</option>
-            <option value="duplicates">Repeated (&gt;1×)</option>
-            <option value="unique">Single (1×)</option>
-          </select>
-
           <button
             type="button"
             data-testid="wis-assets-select-all"
@@ -774,7 +942,7 @@ export function AssetLibraryPanel({
             ) : (
               <Square className="h-3 w-3" aria-hidden="true" />
             )}
-            {isAllVisibleSelected ? 'Deselect all' : 'Select all'}
+            {isAllVisibleSelected ? 'Deselect' : 'Select all'}
           </button>
 
           <button
@@ -792,6 +960,148 @@ export function AssetLibraryPanel({
             )}
           </button>
         </div>
+
+        {/* Collapsible Secondary Filters (Format, Size, Source, Status, Invert) */}
+        <details className={`rounded-md border ${tokens.subtleSurface}`}>
+          <summary
+            className={`flex cursor-pointer items-center justify-between px-2 py-0.5 text-[9.5px] font-medium select-none ${tokens.textMuted}`}
+          >
+            <span>
+              Filters
+              {(formatFilter !== 'all' ||
+                dimensionBucket !== 'all' ||
+                fileSizeBucket !== 'all' ||
+                duplicateStatus !== 'all' ||
+                originScope !== 'all' ||
+                statusScope !== 'all') && <span className="ml-1 text-violet-400">· Active</span>}
+            </span>
+            <span className="text-[9px] opacity-75">Format · Size · Source · Status</span>
+          </summary>
+          <div className="space-y-1.5 px-2 pt-1 pb-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <div
+                className="flex flex-wrap items-center gap-1"
+                role="group"
+                aria-label="File formats"
+              >
+                <button
+                  type="button"
+                  data-testid="wis-assets-fmt-all"
+                  aria-pressed={formatFilter === 'all'}
+                  onClick={() => setFormatFilter('all')}
+                  className={`rounded-full border px-2 py-0.5 text-[9.5px] font-medium transition ${
+                    formatFilter === 'all' ? tokens.pillActive : tokens.btn
+                  }`}
+                >
+                  All
+                </button>
+                {availableFormats.map((fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    data-testid={`wis-assets-fmt-${fmt.toLowerCase()}`}
+                    aria-pressed={formatFilter === fmt}
+                    onClick={() => setFormatFilter((prev) => (prev === fmt ? 'all' : fmt))}
+                    className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-medium transition ${
+                      formatFilter === fmt ? tokens.pillActive : tokens.btn
+                    }`}
+                  >
+                    {fmt}
+                  </button>
+                ))}
+              </div>
+              <div
+                className="flex flex-wrap items-center gap-1"
+                role="group"
+                aria-label="Image dimensions"
+              >
+                {DIMENSION_FILTERS.map((bucket) => (
+                  <button
+                    key={bucket.id}
+                    type="button"
+                    data-testid={`wis-assets-dim-${bucket.id}`}
+                    aria-pressed={dimensionBucket === bucket.id}
+                    onClick={() => setDimensionBucket(bucket.id)}
+                    className={`rounded-full border px-2 py-0.5 text-[9.5px] font-medium transition ${
+                      dimensionBucket === bucket.id ? tokens.pillActive : tokens.btn
+                    }`}
+                  >
+                    {bucket.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {hasKnownFileSizes && (
+                <select
+                  data-testid="wis-assets-filesize-filter"
+                  aria-label="Filter by known file size"
+                  value={fileSizeBucket}
+                  onChange={(e) => setFileSizeBucket(e.target.value as AssetFileSizeBucket)}
+                  className={`rounded-md border px-1.5 py-0.5 text-[10px] outline-none ${tokens.input}`}
+                >
+                  <option value="all">Size: All</option>
+                  <option value="known">Size: Known only</option>
+                  <option value="lt50kb">&lt; 50 KB</option>
+                  <option value="50kb-500kb">50–500 KB</option>
+                  <option value="gt500kb">&gt; 500 KB</option>
+                </select>
+              )}
+              <select
+                data-testid="wis-assets-duplicate-filter"
+                aria-label="Filter by duplicate status"
+                value={duplicateStatus}
+                onChange={(e) => setDuplicateStatus(e.target.value as AssetDuplicateFilter)}
+                className={`rounded-md border px-1.5 py-0.5 text-[10px] outline-none ${tokens.input}`}
+              >
+                <option value="all">Duplicates: All</option>
+                <option value="duplicates">Repeated (&gt;1×)</option>
+                <option value="unique">Single (1×)</option>
+              </select>
+              <select
+                data-testid="wis-assets-origin-filter"
+                aria-label="Filter by inline vs external"
+                value={originScope}
+                onChange={(e) => setOriginScope(e.target.value as AssetOriginScopeFilter)}
+                className={`rounded-md border px-1.5 py-0.5 text-[10px] outline-none ${tokens.input}`}
+              >
+                <option value="all">Source: All</option>
+                <option value="inline">Inline / Data</option>
+                <option value="external">External URL</option>
+              </select>
+              <select
+                data-testid="wis-assets-status-filter"
+                aria-label="Filter by download status"
+                value={statusScope}
+                onChange={(e) => setStatusScope(e.target.value as AssetStatusScopeFilter)}
+                className={`rounded-md border px-1.5 py-0.5 text-[10px] outline-none ${tokens.input}`}
+              >
+                <option value="all">Status: All</option>
+                <option value="downloadable">Downloadable</option>
+                <option value="failed">Failed / Restricted</option>
+              </select>
+              <button
+                type="button"
+                data-testid="wis-assets-invert-selection"
+                disabled={filteredAssets.length === 0}
+                onClick={handleInvertVisibleSelection}
+                className={`rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${tokens.btn}`}
+              >
+                Invert
+              </button>
+              {category !== 'all' && (
+                <button
+                  type="button"
+                  data-testid="wis-assets-select-category"
+                  onClick={handleSelectCurrentCategory}
+                  className={`rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${tokens.btn}`}
+                >
+                  Select Category
+                </button>
+              )}
+            </div>
+          </div>
+        </details>
       </div>
 
       {/* Live Action Status Banner */}
@@ -849,6 +1159,16 @@ export function AssetLibraryPanel({
             >
               Export Metadata CSV
             </button>
+            {onSaveAssetsToCollection && (
+              <button
+                type="button"
+                data-testid="wis-assets-bulk-save-collection"
+                onClick={() => void handleSaveTargetsToCollection(selectedAssets)}
+                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium transition ${tokens.btn}`}
+              >
+                <FolderPlus className="h-3 w-3" aria-hidden="true" /> Save to Collection
+              </button>
+            )}
             <button
               type="button"
               data-testid="wis-assets-deselect-all"
@@ -861,134 +1181,577 @@ export function AssetLibraryPanel({
         </div>
       )}
 
-      {/* Limitations Notice */}
-      {result && result.limitations.length > 0 && (
-        <div
-          data-testid="wis-assets-limitations"
-          className={`rounded-md border px-2.5 py-1 text-[10px] ${tokens.bannerWarning}`}
-        >
-          {result.limitations.join(' ')}
-        </div>
-      )}
-
-      {/* 3D Frameworks & Canvas Intelligence Card */}
-      {(category === '3d-model' || category === 'all') &&
-        result &&
-        (result.threeDFrameworks.length > 0 || result.threeDNotices.length > 0) && (
-          <div
-            data-testid="wis-3d-frameworks"
-            className={`space-y-1 rounded-lg border p-2 text-[10px] ${tokens.cardSurface}`}
-          >
-            <div className="flex items-center justify-between font-medium text-violet-400">
-              <span>3D Runtime &amp; Scene Detection</span>
-              {result.threeDFrameworks[0] && (
-                <span className={tokens.textMuted}>
-                  Canvases: {result.threeDFrameworks[0].canvasCount}
-                  {result.threeDFrameworks[0].canvasDimensions[0]
-                    ? ` (${result.threeDFrameworks[0].canvasDimensions[0].width}×${result.threeDFrameworks[0].canvasDimensions[0].height})`
-                    : ''}
-                </span>
-              )}
-            </div>
-            {result.threeDFrameworks.map((fw) => (
-              <div key={fw.framework} className={`space-y-0.5 border-t pt-1 ${tokens.divider}`}>
-                <div className="flex flex-wrap items-center justify-between gap-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-semibold">{fw.label}</span>
-                    <span className={`text-[9px] ${tokens.textMuted}`}>
-                      {fw.framework === 'webgl' || fw.framework === 'webgpu'
-                        ? 'Canvas API'
-                        : '3D Runtime'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <span
-                      className={`rounded px-1 py-0.5 text-[9px] uppercase ${tokens.badgeAccent}`}
-                    >
-                      {fw.confidence} confidence
-                    </span>
-                    <span
-                      className={`text-[9px] ${fw.modelFilesIdentified ? 'text-emerald-400' : 'text-amber-400'}`}
-                    >
-                      {fw.modelFilesIdentified ? 'Model URLs found' : 'No model URLs found'}
-                    </span>
-                  </div>
-                </div>
-                <div className={`text-[9px] ${tokens.textMuted}`}>{fw.evidence.join(' · ')}</div>
-              </div>
-            ))}
-            {result.threeDNotices.length > 0 && (
-              <div
-                data-testid="wis-3d-notices"
-                className={`rounded border px-1.5 py-1 text-[9.5px] ${tokens.bannerWarning}`}
+      {/* Compact Collapsible Scan Notices & 3D Scene Info (never crowds out the asset grid) */}
+      {result &&
+        (result.limitations.length > 0 ||
+          ((category === '3d-model' || category === 'all') &&
+            (result.threeDFrameworks.length > 0 || result.threeDNotices.length > 0))) && (
+          <div className="flex shrink-0 flex-col gap-1">
+            {result.limitations.length > 0 && (
+              <details
+                data-testid="wis-assets-limitations"
+                className={`rounded-md border px-2 py-0.5 text-[9.5px] ${tokens.bannerWarning}`}
               >
-                {result.threeDNotices.join(' ')}
-              </div>
+                <summary className="cursor-pointer font-medium select-none">
+                  Scan notice ({result.limitations.length}) — click for CORS / scan-limit details
+                </summary>
+                <div className="pt-1 opacity-95">{result.limitations.join(' ')}</div>
+              </details>
             )}
+
+            {(category === '3d-model' || category === 'all') &&
+              (result.threeDFrameworks.length > 0 || result.threeDNotices.length > 0) && (
+                <details
+                  data-testid="wis-3d-frameworks"
+                  open={category === '3d-model'}
+                  className={`rounded-md border px-2 py-0.5 text-[9.5px] ${tokens.cardSurface}`}
+                >
+                  <summary className="flex cursor-pointer items-center justify-between font-medium text-violet-400 select-none">
+                    <span>
+                      3D Runtime Detected (
+                      {result.threeDFrameworks.map((fw) => fw.label).join(', ') || 'Scene'})
+                    </span>
+                    {result.threeDFrameworks[0] && (
+                      <span className={`text-[9px] ${tokens.textMuted}`}>
+                        Canvases: {result.threeDFrameworks[0].canvasCount}
+                        {result.threeDFrameworks[0].canvasDimensions[0]
+                          ? ` (${result.threeDFrameworks[0].canvasDimensions[0].width}×${result.threeDFrameworks[0].canvasDimensions[0].height})`
+                          : ''}
+                      </span>
+                    )}
+                  </summary>
+                  <div className="mt-1 space-y-1 pb-1">
+                    {result.threeDFrameworks.map((fw) => (
+                      <div
+                        key={fw.framework}
+                        className={`space-y-0.5 border-t pt-1 ${tokens.divider}`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold">{fw.label}</span>
+                            <span className={`text-[9px] ${tokens.textMuted}`}>
+                              {fw.framework === 'webgl' || fw.framework === 'webgpu'
+                                ? 'Canvas API'
+                                : '3D Runtime'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <span
+                              className={`rounded px-1 py-0.5 text-[9px] uppercase ${tokens.badgeAccent}`}
+                            >
+                              {fw.confidence} confidence
+                            </span>
+                            <span
+                              className={`text-[9px] ${fw.modelFilesIdentified ? 'text-emerald-400' : 'text-amber-400'}`}
+                            >
+                              {fw.modelFilesIdentified ? 'Model URLs found' : 'No model URLs found'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className={`text-[9px] ${tokens.textMuted}`}>
+                          {fw.evidence.join(' · ')}
+                        </div>
+                      </div>
+                    ))}
+                    {result.threeDNotices.length > 0 && (
+                      <div
+                        data-testid="wis-3d-notices"
+                        className={`rounded border px-1.5 py-1 text-[9.5px] ${tokens.bannerWarning}`}
+                      >
+                        {result.threeDNotices.join(' ')}
+                      </div>
+                    )}
+                  </div>
+                </details>
+              )}
           </div>
         )}
 
-      {/* Main Split Workspace: Asset Grid/List + Optional Detail/3D Drawer */}
-      <div className="@container relative flex min-h-0 flex-1 gap-2.5 overflow-hidden">
-        {/* Scrollable Grid / List */}
+      {/* DUPLICATES VIEW */}
+      {activeTab === 'duplicates' && (
         <div
-          data-testid="wis-assets-list-scroll"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            if (
-              renderLimit < filteredAssets.length &&
-              el.scrollHeight - el.scrollTop - el.clientHeight < 160
-            ) {
-              setRenderLimit((prev) => prev + PAGE_WINDOW_SIZE);
-            }
-          }}
-          className={`min-h-0 flex-1 overflow-y-auto pr-1 ${
-            expanded3D ? 'hidden' : detailAsset ? 'hidden @[620px]:block' : 'block'
-          }`}
+          data-testid="wis-assets-duplicates-view"
+          className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1"
         >
-          {filteredAssets.length === 0 ? (
+          {duplicateGroups.length === 0 ? (
             <div
-              data-testid="wis-assets-empty"
-              className={`rounded-lg border py-8 text-center text-[11px] ${tokens.subtleSurface} ${tokens.textMuted}`}
+              className={`rounded-lg border p-6 text-center text-[11px] ${tokens.subtleSurface} ${tokens.textMuted}`}
             >
-              {isScanning
-                ? 'Scanning webpage for images, SVGs, fonts, media, 3D scenes, and downloadable files...'
-                : 'No matching assets found for the current filters.'}
+              No exact-URL, normalized-URL, hash, or multi-DOM duplicates detected in this scan.
             </div>
           ) : (
-            <>
+            duplicateGroups.map((group) => (
               <div
-                data-testid="wis-assets-collection"
-                data-layout={viewMode}
-                className={
-                  viewMode === 'grid'
-                    ? detailAsset
-                      ? 'grid grid-cols-1 gap-2 sm:grid-cols-2'
-                      : 'grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3'
-                    : 'space-y-1.5'
-                }
+                key={group.groupId}
+                data-testid={`wis-dup-group-${group.matchKind}`}
+                className={`space-y-1 rounded-lg border p-2.5 text-[10.5px] ${tokens.cardSurface}`}
               >
-                {visibleAssets.map((asset, idx) => {
-                  const dims = asset.naturalDimensions ?? asset.renderedDimensions;
-                  const dlCheck = canAttemptAssetDownload(asset);
-                  const feedback = itemStatus[asset.id];
-                  const isChecked = Boolean(selectedIds[asset.id]);
-                  const isDetailActive = detailAsset?.id === asset.id;
-                  const formatLabel = getAssetFormatLabel(asset);
-                  const knownBytes = inspected3D[asset.id]?.byteSize ?? asset.byteSize;
-
-                  return (
-                    <article
-                      key={asset.id}
-                      data-testid={`wis-asset-item-${idx}`}
-                      className={`wis-asset-card flex flex-col justify-between rounded-lg border p-2 transition ${
-                        isDetailActive ? tokens.pillActive : tokens.cardSurface
-                      }`}
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span
+                    className={`rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase ${tokens.badgeAccent}`}
+                  >
+                    {group.matchKind}
+                  </span>
+                  <span className="font-mono text-[10px]">
+                    {group.totalOccurrences} reference(s) · {group.assetIds.length} unique asset(s)
+                  </span>
+                </div>
+                <div className="truncate font-mono text-[10px]">{group.keyLabel}</div>
+                <div className="space-y-0.5">
+                  {group.selectors.slice(0, 8).map((sel) => (
+                    <div
+                      key={sel}
+                      className={`truncate font-mono text-[9.5px] ${tokens.textMuted}`}
                     >
-                      {viewMode === 'grid' ? (
-                        <>
-                          {/* Uniform Grid Thumbnail Stage */}
-                          <div className="relative">
+                      • {sel}
+                    </div>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {group.assetIds.map((aid) => {
+                    const matched = result?.assets.find((a) => a.id === aid);
+                    if (!matched) return null;
+                    return (
+                      <button
+                        key={aid}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('browser');
+                          void handleOpenAssetDetail(matched);
+                        }}
+                        className={`rounded border px-2 py-0.5 text-[9.5px] ${tokens.btn}`}
+                      >
+                        Inspect {matched.filename}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* COLLECTIONS VIEW */}
+      {activeTab === 'collections' && (
+        <div
+          data-testid="wis-assets-collections-view"
+          className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1"
+        >
+          <div
+            className={`flex flex-wrap items-center gap-1.5 rounded-lg border p-2 ${tokens.cardSurface}`}
+          >
+            <input
+              type="text"
+              data-testid="wis-collection-new-name"
+              value={newCollectionName}
+              onChange={(e) => setNewCollectionName(e.target.value)}
+              placeholder="New collection name…"
+              className={`min-w-[160px] flex-1 rounded border px-2 py-1 text-[10.5px] ${tokens.input}`}
+            />
+            <button
+              type="button"
+              data-testid="wis-collection-create-btn"
+              disabled={!onCreateCollection}
+              onClick={() => {
+                if (!onCreateCollection) return;
+                const name = newCollectionName.trim() || 'Untitled Collection';
+                void onCreateCollection(name).then(() => {
+                  setNewCollectionName('');
+                  showBanner(true, `Created collection "${name}".`);
+                });
+              }}
+              className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[10.5px] font-semibold ${tokens.btnPrimary}`}
+            >
+              <FolderPlus className="h-3 w-3" aria-hidden="true" /> Create Collection
+            </button>
+          </div>
+
+          {!collectionsState || collectionsState.collections.length === 0 ? (
+            <div
+              className={`rounded-lg border p-6 text-center text-[11px] ${tokens.subtleSurface} ${tokens.textMuted}`}
+            >
+              No saved collections yet. Create a collection above, select assets in Browser view,
+              and click Save to Collection.
+            </div>
+          ) : (
+            collectionsState.collections.map((col) => {
+              const records = col.assetIds
+                .map((aid) => collectionsState.savedAssets.find((r) => r.id === aid))
+                .filter((r): r is NonNullable<typeof r> => Boolean(r));
+              const extractedItems = records.map((r) => r.asset);
+              return (
+                <div
+                  key={col.id}
+                  data-testid={`wis-collection-card-${col.id}`}
+                  className={`space-y-2 rounded-lg border p-2.5 ${tokens.cardSurface}`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {renamingCollectionId === col.id ? (
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={renameDraft}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          className={`rounded border px-2 py-0.5 text-[10.5px] ${tokens.input}`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onRenameCollection) {
+                              void onRenameCollection(col.id, renameDraft).then(() => {
+                                setRenamingCollectionId(null);
+                              });
+                            }
+                          }}
+                          className={`rounded border px-2 py-0.5 text-[10px] ${tokens.btnPrimary}`}
+                        >
+                          Save
+                        </button>
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="text-[11px] font-semibold">
+                          {col.name}{' '}
+                          <span className={`font-mono text-[10px] ${tokens.textMuted}`}>
+                            ({records.length})
+                          </span>
+                        </div>
+                        <div className={`text-[9.5px] ${tokens.textMuted}`}>
+                          Local IndexedDB metadata · Updated{' '}
+                          {new Date(col.updatedAt).toLocaleString()}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveCollectionId(col.id);
+                          showBanner(true, `Active target collection set to "${col.name}".`);
+                        }}
+                        className={`rounded border px-2 py-0.5 text-[9.5px] ${
+                          resolvedTargetCollectionId === col.id ? tokens.pillActive : tokens.btn
+                        }`}
+                      >
+                        {resolvedTargetCollectionId === col.id ? 'Target ✓' : 'Set Target'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={extractedItems.length === 0}
+                        onClick={() => void handleExportZip(extractedItems)}
+                        className={`rounded border px-2 py-0.5 text-[9.5px] ${tokens.btnPrimary}`}
+                      >
+                        ZIP
+                      </button>
+                      <button
+                        type="button"
+                        disabled={extractedItems.length === 0}
+                        onClick={() => onExportCsv(extractedItems)}
+                        className={`rounded border px-2 py-0.5 text-[9.5px] ${tokens.btn}`}
+                      >
+                        CSV
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenamingCollectionId(col.id);
+                          setRenameDraft(col.name);
+                        }}
+                        className={`rounded border px-2 py-0.5 text-[9.5px] ${tokens.btn}`}
+                      >
+                        Rename
+                      </button>
+                      {onDeleteCollection && (
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteCollection(col.id)}
+                          className={`rounded border px-2 py-0.5 text-[9.5px] ${tokens.btnDanger}`}
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {records.length > 0 && (
+                    <div className="space-y-1">
+                      {records.map((rec) => (
+                        <div
+                          key={rec.id}
+                          className={`flex flex-wrap items-center justify-between gap-2 rounded border px-2 py-1 text-[10px] ${tokens.subtleSurface}`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-mono font-medium">
+                              {rec.asset.filename}
+                            </div>
+                            <div className={`truncate font-mono text-[9px] ${tokens.textMuted}`}>
+                              {rec.storageOriginType === 'cached-preview'
+                                ? 'Cached Offline Preview (IndexedDB)'
+                                : rec.storageOriginType === 'downloaded-local'
+                                  ? 'Downloaded Local Asset'
+                                  : 'Saved Source URL Reference (online URL — not offline bytes)'}{' '}
+                              · {rec.asset.category}
+                            </div>
+                          </div>
+                          {onRemoveAssetFromCollection && (
+                            <button
+                              type="button"
+                              onClick={() => void onRemoveAssetFromCollection(col.id, rec.id)}
+                              className={`rounded border px-1.5 py-0.5 text-[9.5px] ${tokens.btn}`}
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* STORAGE VIEW */}
+      {activeTab === 'storage' && (
+        <div
+          data-testid="wis-assets-storage-view"
+          className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1"
+        >
+          <div className={`space-y-2 rounded-lg border p-3 text-[10.5px] ${tokens.cardSurface}`}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 font-semibold">
+                <Database className="h-3.5 w-3.5 text-violet-400" aria-hidden="true" />
+                <span>Local Asset Library Storage (Extension IndexedDB)</span>
+              </div>
+              <span className="font-mono text-[10px]">
+                {formatBytes(collectionsState?.quota.totalBytes ?? 0) || '0 B'} /{' '}
+                {formatBytes(collectionsState?.quota.maxBytes ?? 30 * 1024 * 1024)}
+              </span>
+            </div>
+
+            <div className={`rounded border p-2 text-[10px] ${tokens.subtleSurface}`}>
+              Deleting collections, saved records, or cached previews affects only local extension
+              IndexedDB storage. It never modifies or deletes any remote website resource or files
+              on your disk.
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-[10px]">
+              <div className={`rounded border px-2 py-1.5 ${tokens.subtleSurface}`}>
+                <div className={tokens.textMuted}>Collections</div>
+                <div className="font-mono text-xs font-bold">
+                  {collectionsState?.quota.collectionCount ?? 0}
+                </div>
+              </div>
+              <div className={`rounded border px-2 py-1.5 ${tokens.subtleSurface}`}>
+                <div className={tokens.textMuted}>Saved Records</div>
+                <div className="font-mono text-xs font-bold">
+                  {collectionsState?.quota.savedAssetCount ?? 0}
+                </div>
+              </div>
+              <div className={`rounded border px-2 py-1.5 ${tokens.subtleSurface}`}>
+                <div className={tokens.textMuted}>Cached Previews</div>
+                <div className="font-mono text-xs font-bold">
+                  {collectionsState?.quota.cachedPreviewCount ?? 0}
+                </div>
+              </div>
+            </div>
+
+            {onClearAssetCache && (
+              <button
+                type="button"
+                data-testid="wis-assets-clear-cache"
+                onClick={() => {
+                  void onClearAssetCache().then(() =>
+                    showBanner(
+                      true,
+                      'Cleared local preview bytes cleanly (collection links preserved).',
+                    ),
+                  );
+                }}
+                className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[10.5px] font-medium ${tokens.btnDanger}`}
+              >
+                <Trash2 className="h-3 w-3" aria-hidden="true" /> Clear Cached Preview Bytes
+              </button>
+            )}
+          </div>
+
+          {collectionsState && collectionsState.savedAssets.length > 0 && (
+            <div className={`space-y-1 rounded-lg border p-2.5 ${tokens.cardSurface}`}>
+              <div className="text-[11px] font-semibold">
+                Saved Asset Records ({collectionsState.savedAssets.length})
+              </div>
+              {collectionsState.savedAssets.map((rec) => (
+                <div
+                  key={rec.id}
+                  className={`flex items-center justify-between gap-2 rounded border px-2 py-1 text-[10px] ${tokens.subtleSurface}`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-mono">{rec.asset.filename}</div>
+                    <div className={`text-[9px] ${tokens.textMuted}`}>
+                      {rec.storageOriginType} · {formatBytes(rec.byteSize) || 'metadata only'}
+                    </div>
+                  </div>
+                  {onDeleteStoredAssetRecord && (
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteStoredAssetRecord(rec.id)}
+                      className={`rounded border px-1.5 py-0.5 text-[9.5px] ${tokens.btnDanger}`}
+                    >
+                      Delete Record
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Main Split Workspace: Asset Grid/List + Optional Detail/3D Drawer */}
+      {activeTab === 'browser' && (
+        <div className="@container relative flex min-h-0 flex-1 gap-2.5 overflow-hidden">
+          {/* Scrollable Grid / List */}
+          <div
+            data-testid="wis-assets-list-scroll"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (
+                renderLimit < filteredAssets.length &&
+                el.scrollHeight - el.scrollTop - el.clientHeight < 160
+              ) {
+                setRenderLimit((prev) => prev + PAGE_WINDOW_SIZE);
+              }
+            }}
+            className={`min-h-0 flex-1 overflow-y-auto pr-1 ${
+              expanded3D ? 'hidden' : detailAsset ? 'hidden @[620px]:block' : 'block'
+            }`}
+          >
+            {filteredAssets.length === 0 ? (
+              <div
+                data-testid="wis-assets-empty"
+                className={`rounded-lg border py-8 text-center text-[11px] ${tokens.subtleSurface} ${tokens.textMuted}`}
+              >
+                {isScanning
+                  ? 'Scanning webpage for images, SVGs, fonts, media, 3D scenes, and downloadable files...'
+                  : 'No matching assets found for the current filters.'}
+              </div>
+            ) : (
+              <>
+                <div
+                  data-testid="wis-assets-collection"
+                  data-layout={viewMode}
+                  className={
+                    viewMode === 'grid'
+                      ? detailAsset
+                        ? 'grid grid-cols-1 gap-2 sm:grid-cols-2'
+                        : 'grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3'
+                      : 'space-y-1.5'
+                  }
+                >
+                  {visibleAssets.map((asset, idx) => {
+                    const dims = asset.naturalDimensions ?? asset.renderedDimensions;
+                    const dlCheck = canAttemptAssetDownload(asset);
+                    const feedback = itemStatus[asset.id];
+                    const isChecked = Boolean(selectedIds[asset.id]);
+                    const isDetailActive = detailAsset?.id === asset.id;
+                    const formatLabel = getAssetFormatLabel(asset);
+                    const knownBytes = inspected3D[asset.id]?.byteSize ?? asset.byteSize;
+
+                    return (
+                      <article
+                        key={asset.id}
+                        data-testid={`wis-asset-item-${idx}`}
+                        className={`wis-asset-card flex flex-col justify-between rounded-lg border p-2 transition ${
+                          isDetailActive ? tokens.pillActive : tokens.cardSurface
+                        }`}
+                      >
+                        {viewMode === 'grid' ? (
+                          <>
+                            {/* Uniform Grid Thumbnail Stage */}
+                            <div className="relative">
+                              <input
+                                type="checkbox"
+                                data-testid={`wis-asset-select-${idx}`}
+                                aria-label={`Select ${asset.filename}`}
+                                checked={isChecked}
+                                onChange={(e) =>
+                                  setSelectedIds((prev) => ({
+                                    ...prev,
+                                    [asset.id]: e.target.checked,
+                                  }))
+                                }
+                                className="absolute top-1.5 left-1.5 z-10 h-3.5 w-3.5 cursor-pointer rounded accent-violet-500"
+                              />
+
+                              {asset.occurrences > 1 && (
+                                <span
+                                  title={`Referenced ${asset.occurrences} times`}
+                                  className={`pointer-events-none absolute top-1.5 right-1.5 z-10 rounded px-1 py-0.5 font-mono text-[9px] font-semibold ${tokens.badgeAccent}`}
+                                >
+                                  ×{asset.occurrences}
+                                </span>
+                              )}
+
+                              <button
+                                type="button"
+                                data-testid={`wis-asset-open-detail-${idx}`}
+                                aria-label={`Inspect details for ${asset.filename}`}
+                                onClick={() => void handleOpenAssetDetail(asset)}
+                                className={`flex h-24 w-full items-center justify-center overflow-hidden rounded-md border ${tokens.divider} ${tokens.checkerboardClass} ${tokens.focusRing}`}
+                              >
+                                {renderThumbnail(asset, 'h-full w-full')}
+                              </button>
+                            </div>
+
+                            {/* Card Metadata */}
+                            <div className="mt-1.5 min-w-0 space-y-0.5">
+                              <div
+                                className={`flex flex-wrap items-center gap-1 font-mono text-[9.5px] ${tokens.textMuted}`}
+                              >
+                                <span className="font-semibold">{formatLabel}</span>
+                                <span>·</span>
+                                <span>
+                                  {dims ? `${dims.width} × ${dims.height}` : 'Size unknown'}
+                                </span>
+                                {knownBytes !== null && <span>· {formatBytes(knownBytes)}</span>}
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenAssetDetail(asset)}
+                                title={asset.filename}
+                                className={`block w-full truncate text-left font-mono text-[10.5px] font-semibold hover:text-violet-400 ${tokens.focusRing}`}
+                              >
+                                {asset.filename}
+                              </button>
+
+                              <div
+                                className={`flex items-center justify-between gap-1 text-[9px] ${tokens.textMuted}`}
+                              >
+                                <span className="truncate">
+                                  &lt;{asset.sourceElement.tagName}&gt; · {asset.originRelation}
+                                </span>
+                                {asset.category === '3d-model' && asset.metadata.threeD && (
+                                  <span
+                                    data-testid={`wis-3d-status-${idx}`}
+                                    className={`shrink-0 rounded px-1 py-0.5 ${tokens.badgeAccent}`}
+                                  >
+                                    {formatThreeDStatusLabel(
+                                      inspected3D[asset.id]?.verificationStatus ??
+                                        asset.metadata.threeD.verificationStatus,
+                                    )}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </>
+                        ) : (
+                          /* Compact List Row */
+                          <div className="flex items-start gap-2">
                             <input
                               type="checkbox"
                               data-testid={`wis-asset-select-${idx}`}
@@ -1000,270 +1763,208 @@ export function AssetLibraryPanel({
                                   [asset.id]: e.target.checked,
                                 }))
                               }
-                              className="absolute top-1.5 left-1.5 z-10 h-3.5 w-3.5 cursor-pointer rounded accent-violet-500"
+                              className="mt-1 shrink-0 accent-violet-500"
                             />
-
-                            {asset.occurrences > 1 && (
-                              <span
-                                title={`Referenced ${asset.occurrences} times`}
-                                className={`pointer-events-none absolute top-1.5 right-1.5 z-10 rounded px-1 py-0.5 font-mono text-[9px] font-semibold ${tokens.badgeAccent}`}
-                              >
-                                ×{asset.occurrences}
-                              </span>
-                            )}
 
                             <button
                               type="button"
                               data-testid={`wis-asset-open-detail-${idx}`}
                               aria-label={`Inspect details for ${asset.filename}`}
                               onClick={() => void handleOpenAssetDetail(asset)}
-                              className={`flex h-24 w-full items-center justify-center overflow-hidden rounded-md border ${tokens.divider} ${tokens.checkerboardClass} ${tokens.focusRing}`}
+                              className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded border ${tokens.divider} ${tokens.checkerboardClass} ${tokens.focusRing}`}
                             >
                               {renderThumbnail(asset, 'h-full w-full')}
                             </button>
-                          </div>
 
-                          {/* Card Metadata */}
-                          <div className="mt-1.5 min-w-0 space-y-0.5">
-                            <div
-                              className={`flex flex-wrap items-center gap-1 font-mono text-[9.5px] ${tokens.textMuted}`}
-                            >
-                              <span className="font-semibold">{formatLabel}</span>
-                              <span>·</span>
-                              <span>
-                                {dims ? `${dims.width} × ${dims.height}` : 'Size unknown'}
-                              </span>
-                              {knownBytes !== null && <span>· {formatBytes(knownBytes)}</span>}
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleOpenAssetDetail(asset)}
+                                  title={asset.filename}
+                                  className={`truncate text-left font-mono text-[10.5px] font-semibold hover:text-violet-400 ${tokens.focusRing}`}
+                                >
+                                  {asset.filename}
+                                </button>
+                                <span
+                                  className={`shrink-0 rounded px-1 py-0.5 font-mono text-[9px] ${tokens.badgeAccent}`}
+                                >
+                                  ×{asset.occurrences}
+                                </span>
+                              </div>
+
+                              <div
+                                className={`flex flex-wrap items-center gap-1 text-[9.5px] ${tokens.textMuted}`}
+                              >
+                                <span>{formatLabel}</span>
+                                <span>
+                                  · {dims ? `${dims.width}×${dims.height}` : 'Size unknown'}
+                                </span>
+                                {knownBytes !== null && <span>· {formatBytes(knownBytes)}</span>}
+                                {asset.category === '3d-model' && asset.metadata.threeD && (
+                                  <span
+                                    data-testid={`wis-3d-status-${idx}`}
+                                    className={`rounded px-1 py-0.5 text-[9px] ${tokens.badgeAccent}`}
+                                  >
+                                    {formatThreeDStatusLabel(
+                                      inspected3D[asset.id]?.verificationStatus ??
+                                        asset.metadata.threeD.verificationStatus,
+                                    )}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div
+                                className={`truncate font-mono text-[9px] ${tokens.textMuted}`}
+                                title={asset.resolvedUrl}
+                              >
+                                {asset.resolvedUrl}
+                              </div>
                             </div>
+                          </div>
+                        )}
 
+                        {/* Card Footer Actions */}
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-1 border-t border-zinc-500/15 pt-1.5">
+                          <div className="flex flex-wrap items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => void handleOpenAssetDetail(asset)}
-                              title={asset.filename}
-                              className={`block w-full truncate text-left font-mono text-[10.5px] font-semibold hover:text-violet-400 ${tokens.focusRing}`}
-                            >
-                              {asset.filename}
-                            </button>
-
-                            <div
-                              className={`flex items-center justify-between gap-1 text-[9px] ${tokens.textMuted}`}
-                            >
-                              <span className="truncate">
-                                &lt;{asset.sourceElement.tagName}&gt; · {asset.originRelation}
-                              </span>
-                              {asset.category === '3d-model' && asset.metadata.threeD && (
-                                <span
-                                  data-testid={`wis-3d-status-${idx}`}
-                                  className={`shrink-0 rounded px-1 py-0.5 ${tokens.badgeAccent}`}
-                                >
-                                  {formatThreeDStatusLabel(
-                                    inspected3D[asset.id]?.verificationStatus ??
-                                      asset.metadata.threeD.verificationStatus,
-                                  )}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </>
-                      ) : (
-                        /* Compact List Row */
-                        <div className="flex items-start gap-2">
-                          <input
-                            type="checkbox"
-                            data-testid={`wis-asset-select-${idx}`}
-                            aria-label={`Select ${asset.filename}`}
-                            checked={isChecked}
-                            onChange={(e) =>
-                              setSelectedIds((prev) => ({
-                                ...prev,
-                                [asset.id]: e.target.checked,
-                              }))
-                            }
-                            className="mt-1 shrink-0 accent-violet-500"
-                          />
-
-                          <button
-                            type="button"
-                            data-testid={`wis-asset-open-detail-${idx}`}
-                            aria-label={`Inspect details for ${asset.filename}`}
-                            onClick={() => void handleOpenAssetDetail(asset)}
-                            className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded border ${tokens.divider} ${tokens.checkerboardClass} ${tokens.focusRing}`}
-                          >
-                            {renderThumbnail(asset, 'h-full w-full')}
-                          </button>
-
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <div className="flex items-center justify-between gap-1">
-                              <button
-                                type="button"
-                                onClick={() => void handleOpenAssetDetail(asset)}
-                                title={asset.filename}
-                                className={`truncate text-left font-mono text-[10.5px] font-semibold hover:text-violet-400 ${tokens.focusRing}`}
-                              >
-                                {asset.filename}
-                              </button>
-                              <span
-                                className={`shrink-0 rounded px-1 py-0.5 font-mono text-[9px] ${tokens.badgeAccent}`}
-                              >
-                                ×{asset.occurrences}
-                              </span>
-                            </div>
-
-                            <div
-                              className={`flex flex-wrap items-center gap-1 text-[9.5px] ${tokens.textMuted}`}
-                            >
-                              <span>{formatLabel}</span>
-                              <span>
-                                · {dims ? `${dims.width}×${dims.height}` : 'Size unknown'}
-                              </span>
-                              {knownBytes !== null && <span>· {formatBytes(knownBytes)}</span>}
-                              {asset.category === '3d-model' && asset.metadata.threeD && (
-                                <span
-                                  data-testid={`wis-3d-status-${idx}`}
-                                  className={`rounded px-1 py-0.5 text-[9px] ${tokens.badgeAccent}`}
-                                >
-                                  {formatThreeDStatusLabel(
-                                    inspected3D[asset.id]?.verificationStatus ??
-                                      asset.metadata.threeD.verificationStatus,
-                                  )}
-                                </span>
-                              )}
-                            </div>
-
-                            <div
-                              className={`truncate font-mono text-[9px] ${tokens.textMuted}`}
-                              title={asset.resolvedUrl}
-                            >
-                              {asset.resolvedUrl}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Card Footer Actions */}
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-1 border-t border-zinc-500/15 pt-1.5">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <button
-                            type="button"
-                            data-testid={`wis-asset-copy-${idx}`}
-                            title="Copy asset URL"
-                            aria-label={`Copy URL for ${asset.filename}`}
-                            onClick={() => void handleCopyUrl(asset, idx)}
-                            className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[9.5px] transition ${tokens.btn}`}
-                          >
-                            <Copy className="h-2.5 w-2.5" aria-hidden="true" /> Copy
-                          </button>
-
-                          {isSafeHttpUrl(asset.resolvedUrl) && (
-                            <a
-                              href={asset.resolvedUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              data-testid={`wis-asset-open-${idx}`}
-                              aria-label={`Open ${asset.filename} in new tab`}
+                              data-testid={`wis-asset-copy-${idx}`}
+                              title="Copy asset URL"
+                              aria-label={`Copy URL for ${asset.filename}`}
+                              onClick={() => void handleCopyUrl(asset, idx)}
                               className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[9.5px] transition ${tokens.btn}`}
                             >
-                              <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
-                            </a>
-                          )}
+                              <Copy className="h-2.5 w-2.5" aria-hidden="true" /> Copy
+                            </button>
 
-                          {asset.category === '3d-model' && (
+                            {isSafeHttpUrl(asset.resolvedUrl) && (
+                              <a
+                                href={asset.resolvedUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                data-testid={`wis-asset-open-${idx}`}
+                                aria-label={`Open ${asset.filename} in new tab`}
+                                className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[9.5px] transition ${tokens.btn}`}
+                              >
+                                <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+                              </a>
+                            )}
+
+                            {asset.category === '3d-model' && (
+                              <button
+                                type="button"
+                                data-testid={`wis-asset-3d-inspect-${idx}`}
+                                onClick={() => void handleOpenAssetDetail(asset)}
+                                className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[9.5px] font-medium transition ${tokens.btn}`}
+                              >
+                                <Eye className="h-2.5 w-2.5" aria-hidden="true" /> Preview
+                              </button>
+                            )}
+
                             <button
                               type="button"
-                              data-testid={`wis-asset-3d-inspect-${idx}`}
-                              onClick={() => void handleOpenAssetDetail(asset)}
-                              className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[9.5px] font-medium transition ${tokens.btn}`}
+                              data-testid={`wis-asset-download-${idx}`}
+                              disabled={!dlCheck.supported}
+                              title={dlCheck.reason ?? `Download ${asset.filename}`}
+                              aria-label={`Download ${asset.filename}`}
+                              onClick={() => void handleDownloadOne(asset)}
+                              className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[9.5px] transition ${tokens.btn}`}
                             >
-                              <Eye className="h-2.5 w-2.5" aria-hidden="true" /> Preview
+                              <Download className="h-2.5 w-2.5" aria-hidden="true" />
                             </button>
+                          </div>
+
+                          {feedback && (
+                            <span
+                              data-testid={`wis-asset-feedback-${idx}`}
+                              className={`text-[9px] font-medium ${feedback.ok ? 'text-emerald-400' : 'text-amber-400'}`}
+                            >
+                              {feedback.text}
+                            </span>
                           )}
-
-                          <button
-                            type="button"
-                            data-testid={`wis-asset-download-${idx}`}
-                            disabled={!dlCheck.supported}
-                            title={dlCheck.reason ?? `Download ${asset.filename}`}
-                            aria-label={`Download ${asset.filename}`}
-                            onClick={() => void handleDownloadOne(asset)}
-                            className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[9.5px] transition ${tokens.btn}`}
-                          >
-                            <Download className="h-2.5 w-2.5" aria-hidden="true" />
-                          </button>
                         </div>
-
-                        {feedback && (
-                          <span
-                            data-testid={`wis-asset-feedback-${idx}`}
-                            className={`text-[9px] font-medium ${feedback.ok ? 'text-emerald-400' : 'text-amber-400'}`}
-                          >
-                            {feedback.text}
-                          </span>
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-
-              {renderLimit < filteredAssets.length && (
-                <div className="mt-2 text-center">
-                  <button
-                    type="button"
-                    data-testid="wis-assets-load-more"
-                    onClick={() => setRenderLimit((prev) => prev + PAGE_WINDOW_SIZE)}
-                    className={`rounded-md border px-3 py-1 text-[10px] font-medium transition ${tokens.btn}`}
-                  >
-                    Show more ({filteredAssets.length - renderLimit} remaining)
-                  </button>
+                      </article>
+                    );
+                  })}
                 </div>
-              )}
-            </>
+
+                {renderLimit < filteredAssets.length && (
+                  <div className="mt-2 text-center">
+                    <button
+                      type="button"
+                      data-testid="wis-assets-load-more"
+                      onClick={() => setRenderLimit((prev) => prev + PAGE_WINDOW_SIZE)}
+                      className={`rounded-md border px-3 py-1 text-[10px] font-medium transition ${tokens.btn}`}
+                    >
+                      Show more ({filteredAssets.length - renderLimit} remaining)
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* Integrated Side Detail Drawer / Expanded 3D Overlay (Section 6) */}
+          {detailAsset && (
+            <div
+              {...(expanded3D
+                ? {
+                    role: 'dialog',
+                    'aria-modal': 'true',
+                    'aria-label': `Expanded preview for ${detailAsset.filename}`,
+                  }
+                : {})}
+              className={
+                expanded3D
+                  ? `absolute inset-0 z-20 flex min-h-0 flex-col rounded-lg ${isDark ? 'bg-[#0c0d12]' : 'bg-white'}`
+                  : 'flex min-h-0 w-full shrink-0 flex-col @[620px]:w-[300px] @[720px]:w-[320px]'
+              }
+            >
+              <AssetDetailDrawer
+                key={detailAsset.id}
+                asset={detailAsset}
+                inspected3D={inspected3D[detailAsset.id]}
+                loading3D={loading3D}
+                expanded3D={expanded3D}
+                isDark={isDark}
+                isSelected={Boolean(selectedIds[detailAsset.id])}
+                formatBytes={formatBytes}
+                isSafeHttpUrl={isSafeHttpUrl}
+                onCopyUrl={(item) => void handleCopyUrl(item)}
+                onDownloadOne={(item) => void handleDownloadOne(item)}
+                onCancel3DLoad={() => {
+                  abort3DRef.current?.abort();
+                  setLoading3D(false);
+                }}
+                onToggleExpand3D={() => setExpanded3D((v) => !v)}
+                onDownload3DPackage={(item) => void handleDownload3DPackage(item)}
+                {...(onInspectNode ? { onInspectSourceElement: onInspectNode } : {})}
+                onToggleSelect={(aid) =>
+                  setSelectedIds((prev) => {
+                    const next = { ...prev };
+                    if (next[aid]) delete next[aid];
+                    else next[aid] = true;
+                    return next;
+                  })
+                }
+                {...(onSaveAssetsToCollection && onCreateCollection
+                  ? {
+                      onSaveToCollection: (item: ExtractedAsset) =>
+                        void handleSaveTargetsToCollection([item]),
+                    }
+                  : {})}
+                onClose={() => {
+                  abort3DRef.current?.abort();
+                  setExpanded3D(false);
+                  setDetailAssetId(null);
+                  setLoading3D(false);
+                }}
+              />
+            </div>
           )}
         </div>
-
-        {/* Integrated Side Detail Drawer / Expanded 3D Overlay (Section 6) */}
-        {detailAsset && (
-          <div
-            {...(expanded3D
-              ? {
-                  role: 'dialog',
-                  'aria-modal': 'true',
-                  'aria-label': `Expanded preview for ${detailAsset.filename}`,
-                }
-              : {})}
-            className={
-              expanded3D
-                ? `absolute inset-0 z-20 flex min-h-0 flex-col rounded-lg ${isDark ? 'bg-[#0c0d12]' : 'bg-white'}`
-                : 'flex min-h-0 w-full shrink-0 flex-col @[620px]:w-[300px] @[720px]:w-[320px]'
-            }
-          >
-            <AssetDetailDrawer
-              key={detailAsset.id}
-              asset={detailAsset}
-              inspected3D={inspected3D[detailAsset.id]}
-              loading3D={loading3D}
-              expanded3D={expanded3D}
-              isDark={isDark}
-              formatBytes={formatBytes}
-              isSafeHttpUrl={isSafeHttpUrl}
-              onCopyUrl={(item) => void handleCopyUrl(item)}
-              onDownloadOne={(item) => void handleDownloadOne(item)}
-              onCancel3DLoad={() => {
-                abort3DRef.current?.abort();
-                setLoading3D(false);
-              }}
-              onToggleExpand3D={() => setExpanded3D((v) => !v)}
-              onDownload3DPackage={(item) => void handleDownload3DPackage(item)}
-              onClose={() => {
-                abort3DRef.current?.abort();
-                setExpanded3D(false);
-                setDetailAssetId(null);
-                setLoading3D(false);
-              }}
-            />
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 }

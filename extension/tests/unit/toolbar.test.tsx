@@ -106,13 +106,11 @@ describe('ToolbarApp', () => {
     expect(moreContainer.querySelectorAll('button')).toHaveLength(7);
   });
 
-  it('shows honest planned status card when a Phase 3+ tool is selected and active panels for Phase 2 tools', async () => {
+  it('opens active panels for Arrange and core Phase 2 tools', async () => {
     const host = mountToolbar(createMockBridge());
 
-    await clickAndFlush(byTestId(host, 'wis-tool-clone-page'));
-    const card = byTestId(host, 'wis-planned-card');
-    expect(card.textContent).toContain('Clone Page');
-    expect(card.textContent).toContain('Planned · Phase 4');
+    await clickAndFlush(byTestId(host, 'wis-tool-arrange'));
+    expect(byTestId(host, 'wis-panel-arrange')).toBeTruthy();
 
     await clickAndFlush(byTestId(host, 'wis-tool-inspect'));
     expect(byTestId(host, 'wis-panel-inspect')).toBeTruthy();
@@ -352,12 +350,21 @@ describe('ToolbarApp', () => {
 
     const host = mountToolbar(mockBridge);
 
-    // Capture tool panel renders mode switcher & action controls
+    // Capture tool panel renders mode, format, conditional JPEG quality, and backend controls
     await clickAndFlush(byTestId(host, 'wis-tool-capture'));
     expect(byTestId(host, 'wis-capture-panel')).toBeTruthy();
     expect(byTestId(host, 'wis-capture-mode-visible')).toBeTruthy();
     expect(byTestId(host, 'wis-capture-mode-full-page')).toBeTruthy();
     expect(byTestId(host, 'wis-capture-mode-region')).toBeTruthy();
+    expect(byTestId(host, 'wis-capture-format-png')).toBeTruthy();
+    expect(byTestId(host, 'wis-capture-format-jpeg')).toBeTruthy();
+    expect(host.querySelector('[data-testid="wis-capture-jpeg-quality"]')).toBeNull();
+    await clickAndFlush(byTestId(host, 'wis-capture-format-jpeg'));
+    expect(byTestId(host, 'wis-capture-jpeg-quality')).toBeTruthy();
+    await clickAndFlush(byTestId(host, 'wis-capture-format-png'));
+    expect((byTestId(host, 'wis-capture-backend-companion') as HTMLButtonElement).disabled).toBe(
+      true,
+    );
 
     // Responsive tool panel renders simulated vs real mode toggle & presets
     await clickAndFlush(byTestId(host, 'wis-tool-responsive'));
@@ -378,5 +385,38 @@ describe('ToolbarApp', () => {
     expect(byTestId(host, 'wis-diff-mode-overlay')).toBeTruthy();
     expect(byTestId(host, 'wis-diff-mode-diff')).toBeTruthy();
     expect(byTestId(host, 'wis-diff-mode-split')).toBeTruthy();
+  });
+
+  it('activates Clone Page workspace with standalone fallback when companion is offline', async () => {
+    document.body.innerHTML = `
+      <main>
+        <section>
+          <h1>Fallback Studio Site</h1>
+          <p>Cloned cleanly without running external companion.</p>
+        </section>
+      </main>
+    `;
+    const host = mountToolbar({
+      ...createMockBridge(),
+      getCompanionConfig: vi.fn(() =>
+        Promise.resolve({ port: 47832, token: '', outputDir: '', allowPrivateNetworks: false }),
+      ),
+      checkCompanionHealth: vi.fn(() => Promise.reject(new Error('Offline'))),
+      checkCompanionPermission: vi.fn(() => Promise.resolve({ granted: false })),
+      startCloneJob: vi.fn(),
+    });
+
+    await clickAndFlush(byTestId(host, 'wis-tool-clone-page'));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(byTestId(host, 'wis-clone-panel')).toBeTruthy();
+    expect(byTestId(host, 'wis-clone-companion-status').textContent).toContain('Companion Offline');
+
+    await clickAndFlush(byTestId(host, 'wis-clone-start-standalone'));
+    expect(byTestId(host, 'wis-clone-results-view')).toBeTruthy();
+    expect(byTestId(host, 'wis-clone-code-preview').textContent).toContain('HomePage');
+    document.body.innerHTML = '';
   });
 });

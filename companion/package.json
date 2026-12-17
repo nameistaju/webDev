@@ -1,0 +1,21 @@
+{
+  "name": "@wis/local-companion",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "bin": {
+    "wis-companion": "./dist/cli.js",
+    "wis-mcp": "./dist/mcp-server.js"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node dist/cli.js",
+    "start:mcp": "node dist/mcp-server.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@wis/shared-types": "0.1.0",
+    "@wis/shared-utils": "0.1.0"
+  }
+}

@@ -25,21 +25,8 @@ describe('TOOL_REGISTRY', () => {
     expect(ids.size).toBe(21);
 
     for (const tool of TOOL_REGISTRY) {
-      if (
-        tool.plannedPhase === 2 ||
-        tool.id === 'edit-text' ||
-        tool.id === 'assets' ||
-        tool.id === 'design-system' ||
-        tool.id === 'design-md' ||
-        tool.id === 'capture' ||
-        tool.id === 'responsive' ||
-        tool.id === 'visual-diff'
-      ) {
-        expect(tool.status).toBe('ready');
-      } else {
-        expect(tool.status).toBe('planned');
-        expect([3, 4, 5]).toContain(tool.plannedPhase);
-      }
+      expect(tool.status).toBe('ready');
+      expect(tool.shortcutHint).toBeTruthy();
       expect(getToolById(tool.id).label).toBe(tool.label);
     }
   });

@@ -34,6 +34,11 @@ export interface EditManagerPort {
     rawValue: string,
     groupKey?: string,
   ): ValidationResult;
+  setStylePropertiesBatch(
+    nodeId: string,
+    styles: Readonly<Record<string, string>>,
+    label?: string,
+  ): { readonly ok: boolean; readonly errors: readonly string[] };
   resetStyleProperty(nodeId: string, property: string): void;
   resetText(nodeId: string): void;
   resetElement(nodeId: string): void;
@@ -151,6 +156,36 @@ export function createEditManager(
         ok: true,
         normalized: res.operation?.kind === 'style' ? res.operation.after.value : rawValue.trim(),
       };
+    },
+
+    setStylePropertiesBatch(nodeId, styles, label) {
+      if (destroyed) return { ok: false, errors: ['Editing session is closed'] };
+      const el = registry.getElement(nodeId);
+      if (
+        !el ||
+        !el.isConnected ||
+        isExtensionOwnElement(el) ||
+        !(el instanceof HTMLElement || el instanceof SVGElement)
+      ) {
+        return { ok: false, errors: ['Element cannot be styled'] };
+      }
+
+      const ops: EditOperation[] = [];
+      const errors: string[] = [];
+      for (const [property, rawValue] of Object.entries(styles)) {
+        const res = setValidatedInlineStyle(el, property, rawValue, session);
+        if (!res.ok) {
+          errors.push(`${property}: ${res.error}`);
+        } else if (res.operation) {
+          ops.push(res.operation);
+        }
+      }
+
+      if (ops.length > 0) {
+        history.push(label ?? `Arrange ${formatElementLabel(el)}`, ops, null);
+        emit();
+      }
+      return { ok: errors.length === 0, errors };
     },
 
     resetStyleProperty(nodeId, property) {

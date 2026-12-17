@@ -13,6 +13,7 @@
   "dependencies": {
     "@wis/shared-types": "0.1.0",
     "@wis/shared-utils": "0.1.0",
+    "axe-core": "^4.14.1",
     "fflate": "^0.8.3",
     "lucide-react": "^1.88.0",
     "react": "^19.3.1",

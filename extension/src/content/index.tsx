@@ -36,6 +36,8 @@ function unmountToolbar(): void {
 
 function mountToolbar(snapshot: StudioStateSnapshot): void {
   if (activeInstance) return;
+  // Clean up any orphaned host left behind by a previous extension reload on the same tab
+  document.getElementById('wis-shadow-host')?.remove();
   const host = createShadowHost(toolbarCss, __TEST__);
   const root = createRoot(host.mountPoint);
   const bridge = createToolbarBridge();
@@ -45,19 +47,24 @@ function mountToolbar(snapshot: StudioStateSnapshot): void {
   });
 
   activeInstance = { host, root, inspection, editManager };
-  root.render(
-    <>
-      <InspectionOverlay service={inspection} />
-      <ToolbarApp
-        initialSnapshot={snapshot}
-        bridge={bridge}
-        inspection={inspection}
-        editManager={editManager}
-        onSetHostVisibility={(visible) => host.setVisibility(visible)}
-        onRequestClose={() => unmountToolbar()}
-      />
-    </>,
-  );
+  try {
+    root.render(
+      <>
+        <InspectionOverlay service={inspection} />
+        <ToolbarApp
+          initialSnapshot={snapshot}
+          bridge={bridge}
+          inspection={inspection}
+          editManager={editManager}
+          onSetHostVisibility={(visible) => host.setVisibility(visible)}
+          onRequestClose={() => unmountToolbar()}
+        />
+      </>,
+    );
+  } catch (err) {
+    unmountToolbar();
+    throw err;
+  }
 }
 
 if (!window.__WIS_CONTENT_BOUND__) {

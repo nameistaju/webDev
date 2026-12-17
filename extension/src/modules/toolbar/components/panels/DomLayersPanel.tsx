@@ -13,6 +13,7 @@ interface DomLayersPanelProps {
   readonly onHoverNode: (nodeId: string | null) => void;
   readonly onToggleHide: (nodeId: string) => void;
   readonly onRestoreHidden: () => void;
+  readonly onInspectNode?: (nodeId: string) => void;
 }
 
 export function DomLayersPanel({
@@ -24,6 +25,7 @@ export function DomLayersPanel({
   onHoverNode,
   onToggleHide,
   onRestoreHidden,
+  onInspectNode,
 }: DomLayersPanelProps) {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
@@ -80,10 +82,12 @@ export function DomLayersPanel({
           style={{ paddingLeft: `${Math.min(node.depth, 10) * 10 + 4}px` }}
           className={`flex items-center justify-between gap-1 rounded py-0.5 pr-1 font-mono text-[10px] ${
             isSelected
-              ? 'bg-violet-500/20 text-violet-300'
+              ? tokens.pillActive
               : isMatch
-                ? 'bg-amber-500/15 text-amber-300'
-                : 'hover:bg-zinc-800/60'
+                ? tokens.bannerWarning
+                : isDark
+                  ? 'hover:bg-zinc-800/60'
+                  : 'hover:bg-zinc-200/70'
           }`}
         >
           <div className="flex min-w-0 items-center gap-1">
@@ -107,10 +111,16 @@ export function DomLayersPanel({
             <button
               type="button"
               onClick={() => onSelectNode(nodeId)}
-              className="min-w-0 truncate text-left"
+              className={`min-w-0 truncate text-left ${tokens.focusRing}`}
             >
-              <span className="text-violet-400">&lt;{node.tagName}&gt;</span>
-              {node.elementId && <span className="text-amber-400">#{node.elementId}</span>}
+              <span className={isDark ? 'text-violet-400' : 'text-violet-700'}>
+                &lt;{node.tagName}&gt;
+              </span>
+              {node.elementId && (
+                <span className={isDark ? 'text-amber-400' : 'text-amber-700'}>
+                  #{node.elementId}
+                </span>
+              )}
               {node.classes.length > 0 && (
                 <span className={muted}>.{node.classes.slice(0, 2).join('.')}</span>
               )}
@@ -173,10 +183,21 @@ export function DomLayersPanel({
           type="button"
           onClick={onRestoreHidden}
           title="Restore hidden layers"
+          aria-label="Restore hidden layers"
           className={`rounded border p-1 ${btn}`}
         >
           <RotateCcw className="h-3 w-3" aria-hidden="true" />
         </button>
+        {selectedNodeId && onInspectNode && (
+          <button
+            type="button"
+            data-testid="wis-layers-inspect-selected"
+            onClick={() => onInspectNode(selectedNodeId)}
+            className={`rounded border px-2 py-0.5 text-[10px] font-medium ${tokens.pillActive} ${tokens.focusRing}`}
+          >
+            Inspect
+          </button>
+        )}
       </div>
 
       {!snapshot ? (
@@ -184,7 +205,7 @@ export function DomLayersPanel({
       ) : (
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
           {snapshot.limitations.length > 0 && (
-            <div className="mb-1 rounded border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[9.5px] text-amber-300">
+            <div className={`mb-1 rounded border px-2 py-1 text-[9.5px] ${tokens.bannerWarning}`}>
               {snapshot.limitations.join(' ')}
             </div>
           )}

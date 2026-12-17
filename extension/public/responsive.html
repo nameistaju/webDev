@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Responsive Studio — Web Inspector Studio</title>
+    <link rel="icon" type="image/png" href="icons/icon-48.png" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #09090b;
+        --surface: #121216;
+        --surface-2: #18181f;
+        --border: rgba(255, 255, 255, 0.09);
+        --text: #f4f4f5;
+        --muted: #a1a1aa;
+        --accent: #7c3aed;
+        --accent-hover: #8b5cf6;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font-family:
+          'Inter',
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+        font-size: 12px;
+        -webkit-font-smoothing: antialiased;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 16px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        flex-wrap: wrap;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex: 1;
+      }
+      .logo-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 999px;
+        background: var(--accent);
+        box-shadow: 0 0 10px rgba(139, 92, 246, 0.7);
+        flex-shrink: 0;
+      }
+      .url-pill {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 6px 12px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 11px;
+        color: var(--text);
+        max-width: 440px;
+        min-width: 180px;
+        flex: 1;
+      }
+      .url-pill span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ok-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: #34d399;
+        flex-shrink: 0;
+      }
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      button,
+      select {
+        font: inherit;
+        color: var(--text);
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 6px 10px;
+        cursor: pointer;
+        transition:
+          background 120ms,
+          border-color 120ms;
+      }
+      button:hover,
+      select:hover {
+        background: #23232c;
+        border-color: rgba(255, 255, 255, 0.18);
+      }
+      button.primary {
+        background: var(--accent);
+        border-color: transparent;
+        font-weight: 600;
+      }
+      button.primary:hover {
+        background: var(--accent-hover);
+      }
+      .zoom-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 2px;
+      }
+      .zoom-group button {
+        border: 0;
+        background: transparent;
+        padding: 4px 8px;
+        font-size: 11px;
+      }
+      .zoom-label {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 11px;
+        color: var(--muted);
+        padding: 0 4px;
+      }
+      .canvas {
+        flex: 1;
+        overflow: auto;
+        padding: 24px 28px 36px;
+        background:
+          radial-gradient(circle at 50% 0%, rgba(124, 58, 237, 0.08), transparent 55%), var(--bg);
+      }
+      .devices-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 28px;
+        min-width: max-content;
+      }
+      .device-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+      .device-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 0 4px;
+      }
+      .device-title {
+        font-weight: 600;
+        font-size: 12px;
+      }
+      .device-dims {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 10.5px;
+        color: var(--muted);
+        margin-left: 6px;
+      }
+      .device-actions {
+        display: flex;
+        gap: 4px;
+      }
+      .device-actions button {
+        padding: 3px 7px;
+        font-size: 10.5px;
+        border-radius: 6px;
+      }
+      .bezel-mobile {
+        width: fit-content;
+        background: #0d0d11;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 30px;
+        padding: 12px 9px 10px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      }
+      .island {
+        width: 56px;
+        height: 11px;
+        border-radius: 999px;
+        background: #040406;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        margin: 0 auto 8px;
+      }
+      .home-bar {
+        width: 72px;
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.28);
+        margin: 8px auto 0;
+      }
+      .bezel-tablet {
+        width: fit-content;
+        background: #0d0d11;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 22px;
+        padding: 12px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      }
+      .bezel-laptop {
+        width: fit-content;
+        background: #0d0d11;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 16px 16px 6px 6px;
+        padding: 8px 10px 10px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      }
+      .laptop-chrome {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-bottom: 8px;
+        padding: 0 4px;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+      }
+      .laptop-base {
+        height: 9px;
+        margin: 0 -18px;
+        border-radius: 0 0 12px 12px;
+        background: linear-gradient(180deg, #27272f 0%, #16161c 100%);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-top: 0;
+      }
+      .screen {
+        position: relative;
+        overflow: hidden;
+        border-radius: 14px;
+        background: #0a0a0c;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .bezel-laptop .screen {
+        border-radius: 6px;
+      }
+      .screen iframe {
+        border: 0;
+        transform-origin: top left;
+        display: block;
+        background: transparent;
+      }
+      .empty {
+        max-width: 480px;
+        margin: 80px auto;
+        text-align: center;
+        color: var(--muted);
+        line-height: 1.6;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo-dot"></span>
+        <div class="url-pill">
+          <span class="ok-dot"></span>
+          <span id="wis-tab-url">Loading snapshot...</span>
+        </div>
+      </div>
+      <div class="controls">
+        <select id="wis-add-preset" aria-label="Add device preset">
+          <option value="">+ Add device...</option>
+          <option value="iPhone SE|320|568|mobile">iPhone SE (320×568)</option>
+          <option value="iPhone 15|390|844|mobile">iPhone 15 (390×844)</option>
+          <option value="iPhone 16 Pro Max|430|932|mobile">iPhone 16 Pro Max (430×932)</option>
+          <option value="iPad Air|768|1024|tablet">iPad Air (768×1024)</option>
+          <option value="iPad Landscape|1024|768|tablet">iPad Landscape (1024×768)</option>
+          <option value="MacBook Air 13|1280|800|laptop">MacBook Air 13 (1280×800)</option>
+          <option value="MacBook Pro 16|1440|900|laptop">MacBook Pro 16 (1440×900)</option>
+          <option value="Desktop Full HD|1920|1080|laptop">Desktop Full HD (1920×1080)</option>
+        </select>
+        <button id="wis-clear-all" type="button">Clear all</button>
+        <div class="zoom-group">
+          <button id="wis-zoom-out" type="button" title="Zoom out">−</button>
+          <span id="wis-zoom-label" class="zoom-label">46%</span>
+          <button id="wis-zoom-in" type="button" title="Zoom in">+</button>
+          <button id="wis-zoom-fit" type="button" title="Fit all devices">Fit</button>
+        </div>
+        <button id="wis-reset-trio" type="button" class="primary">Reset Trio</button>
+      </div>
+    </header>
+    <main id="wis-canvas" class="canvas"></main>
+    <script src="responsive-tab.js"></script>
+  </body>
+</html>

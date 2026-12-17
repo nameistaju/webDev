@@ -1,23 +1,48 @@
 import type {
+  A11yAuditOptions,
+  A11yAuditProgress,
+  A11yAuditReport,
+  AiInterpretationResult,
+  AiSlopAuditReport,
+  AnimationControlResult,
+  AnimationKeyframeRuleInfo,
+  AnimationLiveTimelineSample,
+  AnimationPlaybackCommand,
+  AnimationScanOptions,
+  AnimationScanResult,
+  ArrangeLayoutSnapshot,
+  AssetCollection,
   AssetDownloadItemOutcome,
+  AssetDuplicateGroup,
   AssetScanResult,
   CaptureArtifact,
   CaptureOptions,
+  CloneJobSnapshot,
   ColorExtractionResult,
+  DesignMdMatchResult,
   DesignSystemSnapshot,
+  DetectedAnimationEntry,
   DomTreeSnapshot,
+  EffectRecreationBrief,
   ElementInspection,
   ExtractedAsset,
+  GeneratedProjectFileEntry,
   GltfParsedMetadata,
   HoverHighlightState,
   LayoutContainerInfo,
   LayoutScanResult,
   MeasurementSnapshot,
+  MotionFrameReference,
   RectBox,
   ResponsiveAuditResult,
   ResponsivePreset,
   StoredCaptureRecord,
+  SwapFontDetectionResult,
+  SwapFontTargetScope,
+  TechStackAuditReport,
   TypographyExtractionResult,
+  WebsiteIntelligencePackage,
+  WebsiteIntelligenceScreenshotRef,
 } from '@wis/shared-types';
 import {
   downloadDataUrlFile,
@@ -25,13 +50,50 @@ import {
   exportCapturesZip,
   type CaptureExecutionHooks,
 } from '../capture-engine/index.js';
+import {
+  downloadBase64Zip,
+  downloadFilesAsProjectZip,
+  downloadStandaloneHtml,
+  runStandaloneCurrentPageClone,
+} from '../cloning-engine/index.js';
 import { buildStaticSimulationHtml, runResponsiveLayoutAudit } from '../responsive-engine/index.js';
+import {
+  downloadA11yTextReport,
+  formatA11yReportCsv,
+  formatA11yReportJson,
+  formatA11yReportMarkdown,
+  runAccessibilityAudit,
+  type AxeRunnerAdapter,
+} from '../accessibility-engine/index.js';
+import {
+  createAnimationEngine,
+  downloadAnimationTextFile,
+  formatAnimationCssExport,
+  formatAnimationsJsonExport,
+  formatAnimationsMarkdownExport,
+  type AnimationEngineController,
+} from '../animation-engine/index.js';
+import { runAiSlopAudit } from '../ai-slop-engine/index.js';
+import { createArrangePreviewController, inspectArrangeLayout } from '../arrange-engine/index.js';
+import type { EditManagerPort } from '../editing-engine/index.js';
+import {
+  checkFontAvailability,
+  createSwapFontPreviewController,
+  detectSwapFontCandidates,
+  resolveSwapFontTargets,
+} from '../swap-font-engine/index.js';
+import { runTechStackAudit } from '../tech-stack-engine/index.js';
 import {
   DomNodeRegistry,
   ElementSelectionService,
   VisibilityManager,
   getViewportRect,
 } from '../dom-engine/index.js';
+import {
+  assembleWebsiteIntelligencePackage,
+  buildEffectRecreationBrief,
+  downloadWebsiteIntelligenceZip,
+} from '../intelligence-engine/index.js';
 import {
   buildAssetsCsvExport,
   buildAssetsJsonExport,
@@ -44,6 +106,7 @@ import {
   type AssetScanOptions,
   type Inspect3DModelResult,
   type SelectedAssetsZipResult,
+  type ZipExportOptions,
 } from './assets/index.js';
 import {
   downloadDesignCssVariablesFile,
@@ -80,12 +143,16 @@ export interface InspectionServicePort {
   extractColors(): ColorExtractionResult;
   extractTypography(): TypographyExtractionResult;
   getMeasurement(): MeasurementSnapshot;
+  clearSelection(): void;
   clearMeasurement(): void;
   scanDomTree(): DomTreeSnapshot;
   scanLayouts(): LayoutScanResult;
   scanAssets(options?: AssetScanOptions): Promise<AssetScanResult>;
   downloadAsset(asset: ExtractedAsset): Promise<AssetDownloadItemOutcome>;
-  downloadAssetsZip(assets: readonly ExtractedAsset[]): Promise<SelectedAssetsZipResult>;
+  downloadAssetsZip(
+    assets: readonly ExtractedAsset[],
+    options?: ZipExportOptions,
+  ): Promise<SelectedAssetsZipResult>;
   inspect3DModel(asset: ExtractedAsset, signal?: AbortSignal): Promise<Inspect3DModelResult>;
   download3DModelPackage(
     asset: ExtractedAsset,
@@ -96,7 +163,13 @@ export interface InspectionServicePort {
     readonly outcomes: readonly AssetDownloadItemOutcome[];
     readonly error?: string;
   }>;
-  exportAssetsJson(result: AssetScanResult): boolean;
+  exportAssetsJson(
+    result: AssetScanResult,
+    extra?: {
+      readonly collections?: readonly AssetCollection[];
+      readonly duplicateGroups?: readonly AssetDuplicateGroup[];
+    },
+  ): boolean;
   exportAssetsCsv(assets: readonly ExtractedAsset[]): boolean;
   getCachedDesignSystem(): DesignSystemSnapshot | null;
   scanDesignSystem(
@@ -120,6 +193,91 @@ export interface InspectionServicePort {
   ): ResponsiveAuditResult;
   buildResponsivePreviewHtml(): string;
   getViewportDimensions(): { readonly width: number; readonly height: number };
+  getCurrentPageUrl(): string;
+  runStandaloneClone(): CloneJobSnapshot;
+  downloadCloneFilesZip(files: readonly GeneratedProjectFileEntry[], filename?: string): boolean;
+  downloadBase64ZipFile(filename: string, base64: string): boolean;
+  downloadCloneHtmlFile(htmlContent: string, filename?: string): boolean;
+  scrollToNode(nodeId: string): boolean;
+  runA11yAudit(hooks?: {
+    readonly options?: A11yAuditOptions;
+    readonly signal?: AbortSignal;
+    readonly onProgress?: (p: A11yAuditProgress) => void;
+    readonly loadRunner?: () => Promise<AxeRunnerAdapter | null>;
+    readonly ensureEngineLoaded?: () => Promise<void>;
+  }): Promise<A11yAuditReport>;
+  exportA11yJson(report: A11yAuditReport): boolean;
+  exportA11yMarkdown(report: A11yAuditReport, reviewedIds?: ReadonlySet<string>): boolean;
+  exportA11yCsv(report: A11yAuditReport, reviewedIds?: ReadonlySet<string>): boolean;
+  scanAnimations(options?: AnimationScanOptions): AnimationScanResult;
+  sampleAnimationTimelines(ids: readonly string[]): readonly AnimationLiveTimelineSample[];
+  controlAnimation(
+    id: string,
+    command: AnimationPlaybackCommand,
+    value?: number,
+  ): AnimationControlResult;
+  controlAllAnimations(
+    command: 'pause' | 'resume' | 'set-rate',
+    rate?: number,
+  ): { readonly ok: boolean; readonly affectedCount: number; readonly message: string };
+  clearAnimationSession(): void;
+  exportAnimationCss(
+    entry: DetectedAnimationEntry,
+    keyframeRules: readonly AnimationKeyframeRuleInfo[],
+  ): boolean;
+  exportAnimationsJson(
+    result: AnimationScanResult,
+    selectedEntry?: DetectedAnimationEntry | null,
+  ): boolean;
+  exportAnimationsMarkdown(
+    result: AnimationScanResult,
+    selectedEntry?: DetectedAnimationEntry | null,
+  ): boolean;
+  createEffectRecreationBrief(input: {
+    readonly inspection: ElementInspection;
+    readonly motion: AnimationScanResult | null;
+    readonly frames?: readonly MotionFrameReference[];
+  }): EffectRecreationBrief;
+  buildWebsiteIntelligence(input: {
+    readonly designSystem: DesignSystemSnapshot | null;
+    readonly motion: AnimationScanResult | null;
+    readonly assets: AssetScanResult | null;
+    readonly responsive: ResponsiveAuditResult | null;
+    readonly accessibility: A11yAuditReport | null;
+    readonly selectedElement: ElementInspection | null;
+    readonly screenshots?: readonly WebsiteIntelligenceScreenshotRef[];
+    readonly motionFrames?: readonly MotionFrameReference[];
+    readonly effectBriefs?: readonly EffectRecreationBrief[];
+    readonly referenceMatches?: readonly DesignMdMatchResult[];
+    readonly aiInterpretation?: AiInterpretationResult | null;
+    readonly techStackReport?: TechStackAuditReport | null;
+    readonly aiSlopReport?: AiSlopAuditReport | null;
+  }): WebsiteIntelligencePackage;
+  exportWebsiteIntelligenceZip(pkg: WebsiteIntelligencePackage, filename?: string): boolean;
+  inspectArrange(nodeId: string): ArrangeLayoutSnapshot | null;
+  previewArrangeStyles(nodeId: string, styles: Readonly<Record<string, string>>): boolean;
+  clearArrangePreview(): void;
+  applyArrangeStyles(
+    nodeId: string,
+    styles: Readonly<Record<string, string>>,
+    editManager: EditManagerPort,
+  ): { readonly ok: boolean; readonly errors: readonly string[] };
+  detectSwapFonts(selectedNodeId: string | null): SwapFontDetectionResult;
+  checkCustomFontAvailability(family: string): ReturnType<typeof checkFontAvailability>;
+  previewSwapFont(
+    scope: SwapFontTargetScope,
+    selectedNodeId: string | null,
+    cssFontFamily: string,
+  ): number;
+  clearSwapFontPreview(): void;
+  applySwapFont(
+    scope: SwapFontTargetScope,
+    selectedNodeId: string | null,
+    cssFontFamily: string,
+    editManager: EditManagerPort,
+  ): { readonly ok: boolean; readonly appliedCount: number; readonly error?: string };
+  scanAiSlop(): AiSlopAuditReport;
+  scanTechStack(): TechStackAuditReport;
   highlightLayoutContainer(container: LayoutContainerInfo | null, showAll?: boolean): void;
   subscribeOverlay(listener: InspectionStateListener): () => void;
   refreshGeometry(): void;
@@ -134,6 +292,8 @@ export function createInspectionService(
   const registry = new DomNodeRegistry();
   const visibility = new VisibilityManager();
   const listeners = new Set<InspectionStateListener>();
+  const arrangePreview = createArrangePreviewController(registry);
+  const swapFontPreview = createSwapFontPreviewController(registry);
 
   let destroyed = false;
   let pickerMode: 'idle' | 'inspect' | 'measure-primary' | 'measure-target' = 'idle';
@@ -148,6 +308,14 @@ export function createInspectionService(
   let activeAssetScanController: AbortController | null = null;
   let activeDesignSystemController: AbortController | null = null;
   let cachedDesignSystem: DesignSystemSnapshot | null = null;
+  let animationEngine: AnimationEngineController | null = null;
+
+  const getAnimationEngine = (): AnimationEngineController => {
+    if (!animationEngine) {
+      animationEngine = createAnimationEngine(topDocument, topWindow, registry);
+    }
+    return animationEngine;
+  };
 
   const pruneStaleRefs = () => {
     if (selectedEl && !selectedEl.isConnected) selectedEl = null;
@@ -343,6 +511,12 @@ export function createInspectionService(
         topWindow,
       );
     },
+    clearSelection() {
+      if (destroyed) return;
+      selectedEl = null;
+      hoveredEl = null;
+      emitOverlay();
+    },
     clearMeasurement() {
       if (destroyed) return;
       measurePrimaryEl = null;
@@ -411,8 +585,8 @@ export function createInspectionService(
     downloadAsset(asset) {
       return downloadSingleAsset(topDocument, asset);
     },
-    downloadAssetsZip(assets) {
-      return downloadSelectedAssetsZip(topDocument, assets);
+    downloadAssetsZip(assets, options) {
+      return downloadSelectedAssetsZip(topDocument, assets, 'web-inspector-assets.zip', options);
     },
     inspect3DModel(asset, signal) {
       const origin =
@@ -424,8 +598,8 @@ export function createInspectionService(
     download3DModelPackage(asset, gltf) {
       return download3DModelPackageZip(topDocument, asset, gltf);
     },
-    exportAssetsJson(result) {
-      const json = buildAssetsJsonExport(result);
+    exportAssetsJson(result, extra) {
+      const json = buildAssetsJsonExport(result, extra);
       return triggerBlobDownload(
         topDocument,
         'web-inspector-assets.json',
@@ -520,6 +694,166 @@ export function createInspectionService(
         height: Math.max(1, Math.round(topWindow.innerHeight)),
       };
     },
+    getCurrentPageUrl() {
+      return topWindow.location.href;
+    },
+    runStandaloneClone() {
+      return runStandaloneCurrentPageClone(topDocument, topWindow);
+    },
+    downloadCloneFilesZip(files, filename) {
+      return downloadFilesAsProjectZip(topDocument, files, filename);
+    },
+    downloadBase64ZipFile(filename, base64) {
+      return downloadBase64Zip(topDocument, filename, base64);
+    },
+    downloadCloneHtmlFile(htmlContent, filename) {
+      return downloadStandaloneHtml(topDocument, htmlContent, filename);
+    },
+    scrollToNode(nodeId) {
+      if (destroyed) return false;
+      const el = registry.getElement(nodeId);
+      if (!el) return false;
+      selectedEl = el;
+      if (typeof el.scrollIntoView === 'function') {
+        try {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+        } catch {
+          el.scrollIntoView();
+        }
+      }
+      emitOverlay();
+      return true;
+    },
+    runA11yAudit(hooks = {}) {
+      return runAccessibilityAudit(topDocument, topWindow, registry, hooks);
+    },
+    exportA11yJson(report) {
+      return downloadA11yTextReport(
+        topDocument,
+        formatA11yReportJson(report),
+        'application/json;charset=utf-8',
+        'accessibility-report.json',
+      );
+    },
+    exportA11yMarkdown(report, reviewedIds) {
+      return downloadA11yTextReport(
+        topDocument,
+        formatA11yReportMarkdown(report, reviewedIds),
+        'text/markdown;charset=utf-8',
+        'accessibility-report.md',
+      );
+    },
+    exportA11yCsv(report, reviewedIds) {
+      return downloadA11yTextReport(
+        topDocument,
+        formatA11yReportCsv(report, reviewedIds),
+        'text/csv;charset=utf-8',
+        'accessibility-report.csv',
+      );
+    },
+    scanAnimations(options) {
+      return getAnimationEngine().scan(options);
+    },
+    sampleAnimationTimelines(ids) {
+      return animationEngine ? animationEngine.sampleTimelines(ids) : [];
+    },
+    controlAnimation(id, command, value) {
+      return getAnimationEngine().controlAnimation(id, command, value);
+    },
+    controlAllAnimations(command, rate) {
+      return getAnimationEngine().controlAllAnimations(command, rate);
+    },
+    clearAnimationSession() {
+      animationEngine?.clear();
+    },
+    exportAnimationCss(entry, keyframeRules) {
+      return downloadAnimationTextFile(
+        topDocument,
+        formatAnimationCssExport(entry, keyframeRules),
+        'text/css;charset=utf-8',
+        `${entry.name.replace(/[^a-z0-9_-]+/gi, '-').toLowerCase() || 'animation'}.css`,
+      );
+    },
+    exportAnimationsJson(result, selectedEntry) {
+      return downloadAnimationTextFile(
+        topDocument,
+        formatAnimationsJsonExport(result, selectedEntry),
+        'application/json;charset=utf-8',
+        'animations-report.json',
+      );
+    },
+    exportAnimationsMarkdown(result, selectedEntry) {
+      return downloadAnimationTextFile(
+        topDocument,
+        formatAnimationsMarkdownExport(result, selectedEntry),
+        'text/markdown;charset=utf-8',
+        'animations-report.md',
+      );
+    },
+    createEffectRecreationBrief(input) {
+      return buildEffectRecreationBrief({
+        doc: topDocument,
+        inspection: input.inspection,
+        motionResult: input.motion,
+        ...(input.frames ? { frames: input.frames } : {}),
+        targetUrl: topWindow.location?.href || '',
+      });
+    },
+    buildWebsiteIntelligence(input) {
+      return assembleWebsiteIntelligencePackage({
+        doc: topDocument,
+        win: topWindow,
+        ...input,
+      });
+    },
+    exportWebsiteIntelligenceZip(pkg, filename) {
+      return downloadWebsiteIntelligenceZip(topDocument, pkg, filename);
+    },
+    inspectArrange(nodeId) {
+      return inspectArrangeLayout(nodeId, registry, topWindow);
+    },
+    previewArrangeStyles(nodeId, styles) {
+      const ok = arrangePreview.previewPatch(nodeId, styles);
+      if (ok) performGeometryUpdate();
+      return ok;
+    },
+    clearArrangePreview() {
+      arrangePreview.clearPreview();
+      performGeometryUpdate();
+    },
+    applyArrangeStyles(nodeId, styles, editManager) {
+      const res = arrangePreview.applyPatch(nodeId, styles, editManager);
+      performGeometryUpdate();
+      return res;
+    },
+    detectSwapFonts(selectedNodeId) {
+      return detectSwapFontCandidates(topDocument, topWindow, selectedNodeId, registry);
+    },
+    checkCustomFontAvailability(family) {
+      return checkFontAvailability(topDocument, family, 'custom-input');
+    },
+    previewSwapFont(scope, selectedNodeId, cssFontFamily) {
+      const ids = resolveSwapFontTargets(topDocument, scope, selectedNodeId, registry);
+      const count = swapFontPreview.previewFont(ids, cssFontFamily);
+      if (count > 0) performGeometryUpdate();
+      return count;
+    },
+    clearSwapFontPreview() {
+      swapFontPreview.clearPreview();
+      performGeometryUpdate();
+    },
+    applySwapFont(scope, selectedNodeId, cssFontFamily, editManager) {
+      const ids = resolveSwapFontTargets(topDocument, scope, selectedNodeId, registry);
+      const res = swapFontPreview.applyFont(ids, cssFontFamily, editManager);
+      performGeometryUpdate();
+      return res;
+    },
+    scanAiSlop() {
+      return runAiSlopAudit(topDocument, topWindow, registry);
+    },
+    scanTechStack() {
+      return runTechStackAudit(topDocument, topWindow);
+    },
     highlightLayoutContainer(container, showAll = false) {
       if (destroyed) return;
       activeLayout = container;
@@ -554,6 +888,10 @@ export function createInspectionService(
       activeDesignSystemController?.abort();
       activeDesignSystemController = null;
       cachedDesignSystem = null;
+      animationEngine?.clear();
+      animationEngine = null;
+      arrangePreview.clearPreview();
+      swapFontPreview.clearPreview();
       if (viewportRafId !== null) {
         topWindow.cancelAnimationFrame(viewportRafId);
         viewportRafId = null;

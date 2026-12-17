@@ -29,7 +29,7 @@ interface ActiveDrag {
   readonly size: ElementDimensions;
 }
 
-const DEFAULT_FALLBACK_SIZE: ElementDimensions = { width: 548, height: 184 };
+const DEFAULT_FALLBACK_SIZE: ElementDimensions = { width: 1020, height: 64 };
 const KEYBOARD_STEP_PX = 16;
 
 function getViewport(): ViewportSize {

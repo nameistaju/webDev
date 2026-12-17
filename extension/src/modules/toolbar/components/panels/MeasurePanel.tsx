@@ -32,7 +32,7 @@ export function MeasurePanel({
           data-testid="wis-measure-pick-btn"
           onClick={onStartMeasure}
           className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-medium ${
-            isMeasuring ? 'border-violet-500 bg-violet-500/20 text-violet-300' : btn
+            isMeasuring ? tokens.pillActive : btn
           }`}
         >
           <Crosshair className="h-3 w-3" aria-hidden="true" />
@@ -59,8 +59,10 @@ export function MeasurePanel({
         </p>
       ) : (
         <div className="mt-2 space-y-1.5 font-mono text-[10px]">
-          <div className="rounded border border-zinc-700/50 p-1.5">
-            <div className="font-semibold text-violet-400">Primary: {primary.label}</div>
+          <div className={`rounded border p-1.5 ${tokens.divider}`}>
+            <div className={`font-semibold ${isDark ? 'text-violet-400' : 'text-violet-700'}`}>
+              Primary: {primary.label}
+            </div>
             <div className={muted}>
               size: {primary.rect.width}×{primary.rect.height}px · pos: ({primary.rect.x},{' '}
               {primary.rect.y})

@@ -14,6 +14,8 @@ export type EditablePropertyKind =
   | 'font-weight'
   | 'opacity'
   | 'box-shadow'
+  | 'grid-template'
+  | 'integer'
   | 'enum';
 
 export interface EditablePropertySpec {
@@ -80,6 +82,71 @@ export const EDITABLE_PROPERTY_SPECS: readonly EditablePropertySpec[] = [
   { property: 'padding-left', category: 'spacing', kind: 'length-nonneg' },
   { property: 'row-gap', category: 'spacing', kind: 'length-nonneg' },
   { property: 'column-gap', category: 'spacing', kind: 'length-nonneg' },
+  { property: 'gap', category: 'spacing', kind: 'length-nonneg' },
+  {
+    property: 'display',
+    category: 'spacing',
+    kind: 'enum',
+    allowedValues: ['block', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid'],
+  },
+  {
+    property: 'flex-direction',
+    category: 'spacing',
+    kind: 'enum',
+    allowedValues: ['row', 'row-reverse', 'column', 'column-reverse'],
+  },
+  {
+    property: 'flex-wrap',
+    category: 'spacing',
+    kind: 'enum',
+    allowedValues: ['nowrap', 'wrap', 'wrap-reverse'],
+  },
+  {
+    property: 'justify-content',
+    category: 'spacing',
+    kind: 'enum',
+    allowedValues: [
+      'flex-start',
+      'center',
+      'flex-end',
+      'space-between',
+      'space-around',
+      'space-evenly',
+      'start',
+      'end',
+      'stretch',
+    ],
+  },
+  {
+    property: 'align-items',
+    category: 'spacing',
+    kind: 'enum',
+    allowedValues: ['stretch', 'flex-start', 'center', 'flex-end', 'baseline', 'start', 'end'],
+  },
+  {
+    property: 'justify-items',
+    category: 'spacing',
+    kind: 'enum',
+    allowedValues: ['stretch', 'start', 'center', 'end'],
+  },
+  {
+    property: 'align-self',
+    category: 'spacing',
+    kind: 'enum',
+    allowedValues: ['auto', 'stretch', 'flex-start', 'center', 'flex-end', 'baseline'],
+  },
+  { property: 'grid-template-columns', category: 'spacing', kind: 'grid-template' },
+  { property: 'order', category: 'spacing', kind: 'integer' },
+  {
+    property: 'position',
+    category: 'spacing',
+    kind: 'enum',
+    allowedValues: ['static', 'relative', 'absolute', 'fixed', 'sticky'],
+  },
+  { property: 'top', category: 'spacing', kind: 'length-auto' },
+  { property: 'right', category: 'spacing', kind: 'length-auto' },
+  { property: 'bottom', category: 'spacing', kind: 'length-auto' },
+  { property: 'left', category: 'spacing', kind: 'length-auto' },
   {
     property: 'box-sizing',
     category: 'spacing',
@@ -286,6 +353,25 @@ export function validateCssEdit(property: string, rawValue: string): ValidationR
         return { ok: false, error: 'Enter a valid CSS box-shadow or "none"' };
       }
       return { ok: true, normalized: trimmed };
+    }
+
+    case 'grid-template': {
+      if (lower === 'none' || lower === 'auto') return { ok: true, normalized: lower };
+      if (/url\s*\(|expression\s*\(|javascript:/i.test(trimmed)) {
+        return { ok: false, error: 'Unsafe CSS expression in grid-template-columns' };
+      }
+      if (!/^[a-z0-9\s.,()%/-]+$/i.test(trimmed) || trimmed.length > 160) {
+        return { ok: false, error: 'Enter a valid grid track definition (e.g. repeat(3, 1fr))' };
+      }
+      return { ok: true, normalized: trimmed };
+    }
+
+    case 'integer': {
+      const n = Number(trimmed);
+      if (!Number.isInteger(n) || n < -999 || n > 999) {
+        return { ok: false, error: 'Enter an integer between -999 and 999' };
+      }
+      return { ok: true, normalized: String(n) };
     }
 
     case 'enum': {

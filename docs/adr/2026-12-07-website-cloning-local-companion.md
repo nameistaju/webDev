@@ -1,0 +1,20 @@
+# ADR-005: Phase 7 Website Cloning Engine & Local Companion Security Model
+
+- **Date:** 2026-12-07
+- **Status:** Accepted
+- **Context:**
+  Phase 7 introduces `clone-page` (`K`), transforming a permitted website into a maintainable, locally runnable **React + TypeScript + Vite** project with multi-page discovery, local asset collection, visual fidelity verification, and ZIP export—while keeping core MV3 permissions minimal (`activeTab`, `scripting`, `storage`) and never making the extension dependent on cloud backends.
+- **Decision:**
+  1. **Optional Loopback Local Companion (`companion/` on `127.0.0.1:47832`) + In-Browser Standalone Fallback:**
+     - **Companion Mode:** Node.js HTTP server bound strictly to `127.0.0.1`, using Playwright Chromium (zero stealth/evasion plugins) for multi-page discovery, bounded lazy-scroll DOM/IR extraction, concurrent safe asset collection, React+Vite reconstruction, visual fidelity diffing (with 1 bounded CSS alignment pass), local preview, and ZIP packaging (`fflate`).
+     - **Extension Standalone Mode (`cloning-engine`):** When the Local Companion is absent, extracts current-page DOM/styles directly via `InspectionServicePort` and generates a downloadable single-page React+Vite ZIP (`remote-reference` assets preserved honestly without claiming binary download).
+     - **MV3 Permission Model:** Added `optional_host_permissions: ["http://127.0.0.1/*"]` cleanly to `extension/public/manifest.json`, requested only with explicit user action; required `permissions` stay `["activeTab", "scripting", "storage"]`.
+  2. **Defense-in-Depth Security Controls (`companion/src/security.ts`):**
+     - **Authentication & Origin Isolation:** Per-install 256-bit random bearer token (`crypto.randomBytes(32)`) stored with `0o600` mode in `~/.web-inspector-studio/companion-config.json`, verified via `crypto.timingSafeEqual`. Non-extension browser `Origin` headers (`http://*`, `https://*`) are rejected with `403`. Body payloads are capped at `256 KB`.
+     - **SSRF & DNS Rebinding Protection:** Non-HTTP(S) schemes and embedded URL credentials are rejected. Hostnames are DNS-resolved (`dns.lookup(..., { all: true })`) once via `validateNetworkDestinationWithIps()` and every external HTTP/HTTPS connection in both Node (`collectAssetsSafely` via `pinnedHttpFetch`) and Playwright `installSsrfRouteGuard` (`allowPrivateNetworks: false`) is pinned directly to the validated IP (with manual `3xx` `Location` re-validation before navigation), eliminating TOCTOU DNS-rebinding (`TTL=0`) between validation and connection. Loopback (`127.0.0.0/8`, `::1`), RFC1918 private ranges, link-local/cloud metadata (`169.254.0.0/16`, `fe80::/10`), and `.localhost`/`.local`/`.internal` hostnames remain blocked unless explicitly enabled by user opt-in.
+     - **Preview Isolation & Filesystem Safety:** `GET /preview/:jobId/*` enforces `X-Content-Type-Options: nosniff` and strict `sandbox`/`script-src 'none'` CSP headers; fidelity rendering blocks all non-`data:`/`blob:`/`about:` requests in Chromium; every project directory is canonicalized with `fs.realpath` inside `~/.web-inspector-studio/exports`, blocking `..` traversal, symlinks escaping root, null bytes, and concurrent job exhaustion (>3 active jobs -> `429`), while aborting active browsers on server shutdown.
+  3. **Honest Approximation & No Source Recovery Claim:**
+     - Reconstructs semantic components (`SiteHeader`, `SiteFooter`, `SectionRenderer`, interactive Tabs/Accordions/Nav) and structured typed page data rather than raw `outerHTML` dumps, and reports unsupported backend logic (`forms`, `401/403` login gates, `<canvas>`/WebGL, blocked CORS assets) in `clone-report.json`.
+- **Consequences:**
+  - (+) Zero cloud dependencies, zero new npm package additions (`playwright`, `fflate`, `vite`, `typescript`, `react` reused), and zero breakage when Companion is uninstalled.
+  - (-) Proprietary server logic, dynamic authenticated states, and CORS/DRM-protected assets cannot be reproduced cleanly and are explicitly logged.

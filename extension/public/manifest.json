@@ -6,6 +6,7 @@
   "description": "Local-first website inspection, design extraction, visual editing, and cloning studio.",
   "minimum_chrome_version": "120",
   "permissions": ["activeTab", "scripting", "storage"],
+  "optional_host_permissions": ["http://127.0.0.1/*"],
   "action": {
     "default_title": "Toggle Web Inspector Studio",
     "default_icon": {

@@ -2,22 +2,34 @@ import type {
   CaptureImageFormat,
   ContentCommand,
   ContentPingAck,
+  DisplayWorkArea,
   ThreeDFrameworkDetection,
   ThreeDRuntimeProbeResult,
   WindowBoundsInfo,
 } from '@wis/shared-types';
+import { createIndexedDbAssetStore } from './asset-store.js';
 import { createIndexedDbCaptureStore } from './capture-store.js';
+import { createCompanionHttpClient } from './companion-client.js';
 import {
   handleExtensionMessage,
   toggleToolbarOnTab,
   type BackgroundAdapter,
   type TabInfo,
 } from './controller.js';
+import { normalizeWindowState, safeSetChromeWindowBounds } from './window-bounds.js';
 
 const DEFAULT_ACTION_TITLE = 'Toggle Web Inspector Studio';
 const MIN_CAPTURE_INTERVAL_MS = 520;
 const captureStore = createIndexedDbCaptureStore();
+const assetStore = createIndexedDbAssetStore();
+const companionClient = createCompanionHttpClient();
 let lastCaptureTimestamp = 0;
+let latestResponsiveTabSnapshot: { url: string; title: string; html: string } | null = null;
+
+function isMissingTabError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return /no tab with id|tab was closed|cannot find a tab|invalid tab id/i.test(msg);
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -78,18 +90,6 @@ async function captureVisibleTabWithBackoff(
     }
   }
   throw new Error('Visible tab capture failed after quota retries');
-}
-
-function normalizeWindowState(state: string | undefined): WindowBoundsInfo['state'] {
-  switch (state) {
-    case 'minimized':
-    case 'maximized':
-    case 'fullscreen':
-    case 'locked-fullscreen':
-      return state;
-    default:
-      return 'normal';
-  }
 }
 
 function probeHostMainWorld3D(): ThreeDRuntimeProbeResult {
@@ -253,6 +253,8 @@ const chromeAdapter: BackgroundAdapter = {
     set: (items) => chrome.storage.local.set(items),
   },
   captureStore,
+  assetStore,
+  companionClient,
   async queryActiveTab(): Promise<TabInfo | undefined> {
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
     const tab = tabs[0];
@@ -268,13 +270,21 @@ const chromeAdapter: BackgroundAdapter = {
     });
   },
   async setTabWarningBadge(tabId: number, title: string): Promise<void> {
-    await chrome.action.setBadgeText({ tabId, text: '!' });
-    await chrome.action.setBadgeBackgroundColor({ tabId, color: '#d97706' });
-    await chrome.action.setTitle({ tabId, title });
+    try {
+      await chrome.action.setBadgeText({ tabId, text: '!' });
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: '#d97706' });
+      await chrome.action.setTitle({ tabId, title });
+    } catch (error) {
+      if (!isMissingTabError(error)) throw error;
+    }
   },
   async clearTabBadge(tabId: number): Promise<void> {
-    await chrome.action.setBadgeText({ tabId, text: '' });
-    await chrome.action.setTitle({ tabId, title: DEFAULT_ACTION_TITLE });
+    try {
+      await chrome.action.setBadgeText({ tabId, text: '' });
+      await chrome.action.setTitle({ tabId, title: DEFAULT_ACTION_TITLE });
+    } catch (error) {
+      if (!isMissingTabError(error)) throw error;
+    }
   },
   async probe3DRuntime(tabId: number): Promise<ThreeDRuntimeProbeResult | null> {
     const results = await chrome.scripting.executeScript({
@@ -284,12 +294,23 @@ const chromeAdapter: BackgroundAdapter = {
     });
     return results[0]?.result ?? null;
   },
+  async loadA11yEngine(
+    tabId: number,
+  ): Promise<{ readonly loaded: boolean; readonly note?: string }> {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['a11y-runner.js'],
+    });
+    return { loaded: true };
+  },
   captureVisibleTab: captureVisibleTabWithBackoff,
   async getWindowBounds(tabId: number | undefined): Promise<WindowBoundsInfo> {
     const windowId = await resolveWindowIdForTab(tabId);
     const win = await chrome.windows.get(windowId);
     return {
       windowId,
+      ...(typeof win.left === 'number' && Number.isFinite(win.left) ? { left: win.left } : {}),
+      ...(typeof win.top === 'number' && Number.isFinite(win.top) ? { top: win.top } : {}),
       width: win.width ?? 1280,
       height: win.height ?? 800,
       state: normalizeWindowState(win.state),
@@ -299,44 +320,48 @@ const chromeAdapter: BackgroundAdapter = {
     tabId: number | undefined,
     width: number,
     height: number,
+    options?: {
+      readonly left?: number;
+      readonly top?: number;
+      readonly displayWorkArea?: DisplayWorkArea;
+    },
   ): Promise<WindowBoundsInfo> {
     const windowId = await resolveWindowIdForTab(tabId);
-    const current = await chrome.windows.get(windowId);
-    const updateWithTimeout = async (
-      updateInfo: Parameters<typeof chrome.windows.update>[1],
-    ): Promise<chrome.windows.Window | null> =>
-      Promise.race([chrome.windows.update(windowId, updateInfo), sleep(2000).then(() => null)]);
-
-    if (current.state === 'maximized' || current.state === 'fullscreen') {
-      await updateWithTimeout({ state: 'normal' });
-    }
-    const updated = await updateWithTimeout({
-      width,
-      height,
-      state: 'normal',
-    });
-    const after = updated ?? (await chrome.windows.get(windowId));
-    const finalWidth = after.width ?? width;
-    const finalHeight = after.height ?? height;
-    const adjustedByBrowser =
-      Math.abs(finalWidth - width) > 2 || Math.abs(finalHeight - height) > 2;
-    return {
+    return safeSetChromeWindowBounds(
       windowId,
-      width: finalWidth,
-      height: finalHeight,
-      state: normalizeWindowState(after.state),
-      adjustedByBrowser,
-      ...(adjustedByBrowser
-        ? {
-            note: `Chrome adjusted window bounds to ${finalWidth}×${finalHeight} (OS/browser minimum window size or display constraint) when requesting ${width}×${height}.`,
-          }
-        : {}),
-    };
+      {
+        getWindow: (id) => chrome.windows.get(id),
+        getAllWindows: () => chrome.windows.getAll(),
+        updateWindow: async (id, updateInfo) => {
+          const result = await Promise.race([
+            chrome.windows.update(id, updateInfo),
+            sleep(2000).then(() => null),
+          ]);
+          return result ?? chrome.windows.get(id);
+        },
+        getLastError: () => chrome.runtime.lastError?.message,
+      },
+      {
+        width,
+        height,
+        ...(options?.left !== undefined ? { left: options.left } : {}),
+        ...(options?.top !== undefined ? { top: options.top } : {}),
+        ...(options?.displayWorkArea ? { displayWorkArea: options.displayWorkArea } : {}),
+      },
+    );
+  },
+  async checkCompanionPermission(): Promise<boolean> {
+    if (!chrome.permissions?.contains) return false;
+    return chrome.permissions.contains({ origins: ['http://127.0.0.1/*'] });
+  },
+  async requestCompanionPermission(): Promise<boolean> {
+    if (!chrome.permissions?.request) return false;
+    return chrome.permissions.request({ origins: ['http://127.0.0.1/*'] });
   },
 };
 
 chrome.action.onClicked.addListener((tab) => {
-  void toggleToolbarOnTab(chromeAdapter, { id: tab.id, url: tab.url });
+  void toggleToolbarOnTab(chromeAdapter, { id: tab.id, url: tab.url }).catch(() => undefined);
 });
 
 chrome.commands.onCommand.addListener((command) => {
@@ -344,17 +369,50 @@ chrome.commands.onCommand.addListener((command) => {
   void (async () => {
     const activeTab = await chromeAdapter.queryActiveTab();
     await toggleToolbarOnTab(chromeAdapter, activeTab);
-  })();
+  })().catch(() => undefined);
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'loading') {
-    void chromeAdapter.clearTabBadge(tabId);
+    void chromeAdapter.clearTabBadge(tabId).catch(() => undefined);
   }
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id && sender.id !== chrome.runtime.id) return false;
+  if (
+    typeof message === 'object' &&
+    message !== null &&
+    'type' in message &&
+    (message as { type?: unknown }).type === 'WIS_OPEN_RESPONSIVE_TAB'
+  ) {
+    const payload = message as { url?: unknown; title?: unknown; html?: unknown };
+    const html = typeof payload.html === 'string' ? payload.html.slice(0, 8 * 1024 * 1024) : '';
+    latestResponsiveTabSnapshot = {
+      url: typeof payload.url === 'string' ? payload.url : '',
+      title: typeof payload.title === 'string' ? payload.title : '',
+      html,
+    };
+    void chrome.tabs
+      .create({ url: chrome.runtime.getURL('responsive.html') })
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) =>
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Unable to open Responsive Studio tab',
+        }),
+      );
+    return true;
+  }
+  if (
+    typeof message === 'object' &&
+    message !== null &&
+    'type' in message &&
+    (message as { type?: unknown }).type === 'WIS_GET_RESPONSIVE_SNAPSHOT'
+  ) {
+    sendResponse({ ok: true, snapshot: latestResponsiveTabSnapshot });
+    return false;
+  }
   void (async () => {
     const response = await handleExtensionMessage(chromeAdapter, message, sender.tab?.id);
     sendResponse(response);

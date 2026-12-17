@@ -171,11 +171,9 @@ test('loads unpacked extension, toggles toolbar, drags, minimizes/restores, swit
     await page.locator('[data-testid="wis-more-toggle"]').click();
     await expect(page.locator('[data-testid="wis-more-tools"] button')).toHaveCount(7);
 
-    // Verify planned tool card honesty (Phase 4 tool) and purple accent highlight on Phase 2 ready tool
-    await page.locator('[data-testid="wis-tool-clone-page"]').click();
-    await expect(page.locator('[data-testid="wis-planned-card"]')).toContainText(
-      'Planned · Phase 4',
-    );
+    // Verify Arrange workspace opens cleanly and purple accent highlight on Inspect tool
+    await page.locator('[data-testid="wis-tool-arrange"]').click();
+    await expect(page.locator('[data-testid="wis-panel-arrange"]')).toBeVisible();
 
     const inspectTool = page.locator('[data-testid="wis-tool-inspect"]');
     await inspectTool.click();

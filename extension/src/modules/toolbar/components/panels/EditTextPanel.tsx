@@ -45,7 +45,7 @@ export function EditTextPanel({
           data-testid="wis-edit-text-pick"
           onClick={onTogglePicker}
           className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[10.5px] font-medium ${
-            isPicking ? 'border-violet-500 bg-violet-500/20 text-violet-300' : btn
+            isPicking ? tokens.pillActive : btn
           }`}
         >
           <MousePointerClick className="h-3 w-3" aria-hidden="true" />
@@ -86,7 +86,9 @@ export function EditTextPanel({
           <div className="flex flex-wrap items-center justify-between gap-1 border-b border-zinc-700/40 pb-1.5">
             <span
               data-testid="wis-edit-text-target"
-              className="font-mono text-[10.5px] font-semibold text-violet-400"
+              className={`font-mono text-[10.5px] font-semibold ${
+                isDark ? 'text-violet-400' : 'text-violet-700'
+              }`}
             >
               {snapshot.label}
             </span>
@@ -102,7 +104,7 @@ export function EditTextPanel({
           {snapshot.textCapability === 'unsafe' ? (
             <div
               data-testid="wis-edit-text-unsafe"
-              className="flex items-start gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[10.5px] text-amber-300"
+              className={`flex items-start gap-2 rounded border px-2.5 py-2 text-[10.5px] ${tokens.bannerWarning}`}
             >
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{snapshot.textReason ?? 'Selected element cannot safely be edited.'}</span>

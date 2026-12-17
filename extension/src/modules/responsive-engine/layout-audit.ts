@@ -76,7 +76,11 @@ export function runResponsiveLayoutAudit(
     const key = `${issue.kind}:${issue.selector}`;
     if (seenKeys.has(key) || issues.length >= MAX_REPORTED_ISSUES) return;
     seenKeys.add(key);
-    issues.push(issue);
+    issues.push({
+      ...issue,
+      viewportWidth: preset.width,
+      viewportHeight: preset.height,
+    });
   };
 
   const candidates = Array.from(doc.body ? doc.body.querySelectorAll<HTMLElement>('*') : []);
@@ -106,10 +110,15 @@ export function runResponsiveLayoutAudit(
     if (rect.right > measuredWidth + 2 || rect.left < -2) {
       const overRight = Math.max(0, Math.round(rect.right - measuredWidth));
       const overLeft = Math.max(0, Math.round(-rect.left));
+      const fullOverflow = rect.width > measuredWidth + 2;
       addIssue({
         id: `issue-${issues.length + 1}`,
-        kind: rect.width > measuredWidth + 2 ? 'horizontal-overflow' : 'out-of-bounds',
+        kind: fullOverflow ? 'horizontal-overflow' : 'out-of-bounds',
         severity: 'error',
+        certainty: 'confirmed',
+        suggestedFix: fullOverflow
+          ? 'Constrain width with max-width: 100%, box-sizing: border-box, or fluid grid/flex tracks.'
+          : 'Inspect horizontal positioning (margin/transform/left/right) so the element stays inside viewport bounds.',
         nodeId,
         selector,
         tagName,
@@ -122,28 +131,181 @@ export function runResponsiveLayoutAudit(
       });
     }
 
-    // 2. Potential clipped/truncated text inside fixed/overflow-hidden containers
+    // 2. Oversized image geometry or high-res mobile payload
+    if (tagName === 'img') {
+      const img = el as HTMLImageElement;
+      const parentWidth = el.parentElement?.clientWidth ?? measuredWidth;
+      if (rect.width > measuredWidth + 2 || (parentWidth > 0 && rect.width > parentWidth + 4)) {
+        addIssue({
+          id: `issue-${issues.length + 1}`,
+          kind: 'oversized-image',
+          severity: 'error',
+          certainty: 'confirmed',
+          suggestedFix: 'Apply max-width: 100%; height: auto; on responsive images.',
+          nodeId,
+          selector,
+          tagName,
+          label,
+          detail: `Image renders at ${roundedRect.width}px wide, exceeding its ${Math.min(measuredWidth, parentWidth)}px container/viewport.`,
+          rect: roundedRect,
+        });
+      } else if (
+        img.naturalWidth > 0 &&
+        rect.width > 0 &&
+        img.naturalWidth > Math.max(measuredWidth * 1.8, rect.width * 2.5)
+      ) {
+        addIssue({
+          id: `issue-${issues.length + 1}`,
+          kind: 'oversized-image',
+          severity: 'info',
+          certainty: 'heuristic',
+          suggestedFix:
+            'Add responsive srcset and sizes attributes to avoid shipping desktop bitmaps to smaller screens.',
+          nodeId,
+          selector,
+          tagName,
+          label,
+          detail: `Image natural width (${img.naturalWidth}px) is over 2.5× its rendered width (${roundedRect.width}px).`,
+          rect: roundedRect,
+        });
+      }
+    }
+
+    // 3. Rigid pixel fixed-width / min-width containers pushing past small viewports
+    const parsedMinW = Number.parseFloat(style.minWidth);
+    const parsedW = Number.parseFloat(style.width);
     if (
-      (style.overflowX === 'hidden' || style.textOverflow === 'ellipsis') &&
-      el.clientWidth > 0 &&
-      el.scrollWidth > el.clientWidth + 4 &&
-      el.children.length === 0 &&
-      (el.textContent ?? '').trim().length > 0
+      tagName !== 'html' &&
+      tagName !== 'body' &&
+      tagName !== 'img' &&
+      tagName !== 'svg' &&
+      ((Number.isFinite(parsedMinW) && parsedMinW > measuredWidth + 2) ||
+        (el.style.width.endsWith('px') && Number.isFinite(parsedW) && parsedW > measuredWidth + 2))
     ) {
       addIssue({
         id: `issue-${issues.length + 1}`,
-        kind: 'clipped-text',
-        severity: 'warning',
+        kind: 'fixed-width-layout',
+        severity: 'error',
+        certainty: 'confirmed',
+        suggestedFix:
+          'Replace fixed px width/min-width with max-width: 100% or fluid clamp()/percentage widths.',
         nodeId,
         selector,
         tagName,
         label,
-        detail: `Text width (${Math.round(el.scrollWidth)}px) exceeds container width (${Math.round(el.clientWidth)}px) with overflow hidden.`,
+        detail: `Fixed pixel sizing (${Math.round(Math.max(parsedMinW || 0, parsedW || 0))}px) exceeds ${measuredWidth}px viewport width.`,
         rect: roundedRect,
       });
     }
 
-    // 3. Undersized interactive touch targets on mobile/tablet presets (< 40x40)
+    // 4. Clipped text vs unclipped horizontal text overflow
+    if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 4) {
+      const hasHiddenOverflow = style.overflowX === 'hidden' || style.textOverflow === 'ellipsis';
+      const hasTrimmedText = (el.textContent ?? '').trim().length > 0;
+      if (hasHiddenOverflow && el.children.length === 0 && hasTrimmedText) {
+        addIssue({
+          id: `issue-${issues.length + 1}`,
+          kind: 'clipped-text',
+          severity: 'warning',
+          certainty: 'confirmed',
+          suggestedFix:
+            'Allow wrapping (white-space: normal) or increase container width / responsive font-size.',
+          nodeId,
+          selector,
+          tagName,
+          label,
+          detail: `Text width (${Math.round(el.scrollWidth)}px) exceeds container width (${Math.round(el.clientWidth)}px) with overflow hidden.`,
+          rect: roundedRect,
+        });
+      } else if (
+        !hasHiddenOverflow &&
+        el.children.length === 0 &&
+        hasTrimmedText &&
+        (style.whiteSpace === 'nowrap' || el.scrollWidth > measuredWidth + 2)
+      ) {
+        addIssue({
+          id: `issue-${issues.length + 1}`,
+          kind: 'text-overflow',
+          severity: 'warning',
+          certainty: el.scrollWidth > measuredWidth + 2 ? 'confirmed' : 'heuristic',
+          suggestedFix:
+            'Use overflow-wrap: anywhere or allow line wrapping instead of nowrap on narrow viewports.',
+          nodeId,
+          selector,
+          tagName,
+          label,
+          detail: `Unwrapped text width (${Math.round(el.scrollWidth)}px) overflows ${Math.round(el.clientWidth)}px box.`,
+          rect: roundedRect,
+        });
+      }
+    }
+
+    // 5. Flex-wrap horizontal overflow
+    if (
+      (style.display === 'flex' || style.display === 'inline-flex') &&
+      style.flexWrap === 'nowrap' &&
+      el.clientWidth > 0 &&
+      el.scrollWidth > el.clientWidth + 4
+    ) {
+      addIssue({
+        id: `issue-${issues.length + 1}`,
+        kind: 'flex-wrap-issue',
+        severity: 'warning',
+        certainty: 'confirmed',
+        suggestedFix: 'Enable flex-wrap: wrap or set min-width: 0 on flex children.',
+        nodeId,
+        selector,
+        tagName,
+        label,
+        detail: `No-wrap flex row (${Math.round(el.scrollWidth)}px content) overflows ${Math.round(el.clientWidth)}px container.`,
+        rect: roundedRect,
+      });
+    }
+
+    // 6. CSS Grid track overflow
+    if (
+      (style.display === 'grid' || style.display === 'inline-grid') &&
+      el.clientWidth > 0 &&
+      el.scrollWidth > el.clientWidth + 4
+    ) {
+      addIssue({
+        id: `issue-${issues.length + 1}`,
+        kind: 'grid-overflow',
+        severity: 'warning',
+        certainty: 'confirmed',
+        suggestedFix:
+          'Use minmax(0, 1fr) or collapse grid columns on narrow viewports via @media rules.',
+        nodeId,
+        selector,
+        tagName,
+        label,
+        detail: `Grid tracks require ${Math.round(el.scrollWidth)}px inside a ${Math.round(el.clientWidth)}px container.`,
+        rect: roundedRect,
+      });
+    }
+
+    // 7. Fixed / sticky bar overlap risk on narrow/short screens
+    if (
+      (style.position === 'fixed' || style.position === 'sticky') &&
+      (rect.height > Math.max(120, measuredHeight * 0.28) || rect.width > measuredWidth + 2)
+    ) {
+      addIssue({
+        id: `issue-${issues.length + 1}`,
+        kind: 'fixed-sticky-overlap',
+        severity: 'warning',
+        certainty: rect.width > measuredWidth + 2 ? 'confirmed' : 'heuristic',
+        suggestedFix:
+          'Reduce sticky/fixed height on compact viewports or switch to static positioning below mobile breakpoints.',
+        nodeId,
+        selector,
+        tagName,
+        label,
+        detail: `${style.position} element occupies ${roundedRect.width}×${roundedRect.height}px of the ${measuredWidth}×${measuredHeight}px viewport.`,
+        rect: roundedRect,
+      });
+    }
+
+    // 8. Undersized interactive touch targets on mobile/tablet presets (< 36px)
     if (isTouchViewport && el.matches(INTERACTIVE_SELECTOR)) {
       const isInlineParagraphLink =
         tagName === 'a' && style.display === 'inline' && el.closest('p, li') !== null;
@@ -152,6 +314,8 @@ export function runResponsiveLayoutAudit(
           id: `issue-${issues.length + 1}`,
           kind: 'small-touch-target',
           severity: 'info',
+          certainty: 'confirmed',
+          suggestedFix: 'Increase tap target padding or min-height/min-width to at least 40×40px.',
           nodeId,
           selector,
           tagName,
@@ -192,7 +356,37 @@ export function runResponsiveLayoutAudit(
     hasHorizontalOverflow,
     issues,
     breakpoints: bpAnalysis.breakpoints,
+    unreadableCrossOriginCount: bpAnalysis.unreadableCrossOriginCount,
     capturedAt: new Date().toISOString(),
     limitations,
+  };
+}
+
+export interface ResponsiveAuditComparison {
+  readonly baselineLabel: string;
+  readonly candidateLabel: string;
+  readonly widthDelta: number;
+  readonly overflowDeltaPx: number;
+  readonly introducedIssues: readonly ResponsiveLayoutIssue[];
+  readonly resolvedIssues: readonly ResponsiveLayoutIssue[];
+  readonly persistentIssues: readonly ResponsiveLayoutIssue[];
+}
+
+export function compareResponsiveAudits(
+  baseline: ResponsiveAuditResult,
+  candidate: ResponsiveAuditResult,
+): ResponsiveAuditComparison {
+  const keyOf = (i: ResponsiveLayoutIssue) => `${i.kind}:${i.selector}`;
+  const baseKeys = new Set(baseline.issues.map(keyOf));
+  const candKeys = new Set(candidate.issues.map(keyOf));
+
+  return {
+    baselineLabel: `${baseline.preset.name} (${baseline.preset.width}×${baseline.preset.height})`,
+    candidateLabel: `${candidate.preset.name} (${candidate.preset.width}×${candidate.preset.height})`,
+    widthDelta: candidate.preset.width - baseline.preset.width,
+    overflowDeltaPx: candidate.horizontalOverflowPx - baseline.horizontalOverflowPx,
+    introducedIssues: candidate.issues.filter((i) => !baseKeys.has(keyOf(i))),
+    resolvedIssues: baseline.issues.filter((i) => !candKeys.has(keyOf(i))),
+    persistentIssues: candidate.issues.filter((i) => baseKeys.has(keyOf(i))),
   };
 }

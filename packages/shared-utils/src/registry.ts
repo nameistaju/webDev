@@ -17,9 +17,11 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     label: 'Clone Page',
     shortLabel: 'Clone',
     group: 'main',
-    status: 'planned',
+    status: 'ready',
     plannedPhase: 4,
-    description: 'Reconstruct and export the active website via hybrid local companion.',
+    shortcutHint: 'K',
+    description:
+      'Reconstruct websites into React + TypeScript + Vite projects via local companion or extension fallback.',
   },
   {
     id: 'design-md',
@@ -106,36 +108,44 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     label: 'Arrange',
     shortLabel: 'Arrange',
     group: 'main',
-    status: 'planned',
+    status: 'ready',
     plannedPhase: 4,
-    description: 'Visually adjust layout gaps, flex/grid alignment, and element order.',
+    shortcutHint: 'O',
+    description:
+      'Visually adjust layout gaps, flex/grid alignment, and positioning with undo/redo.',
   },
   {
     id: 'swap-font',
     label: 'Swap Font',
     shortLabel: 'Swap Font',
     group: 'main',
-    status: 'planned',
+    status: 'ready',
     plannedPhase: 4,
-    description: 'Preview system or custom local webfonts across headings and body text.',
+    shortcutHint: 'W',
+    description:
+      'Preview and swap page or system font families while preserving typography metrics.',
   },
   {
     id: 'ai-slop',
     label: 'AI Slop',
     shortLabel: 'AI Slop',
     group: 'main',
-    status: 'planned',
+    status: 'ready',
     plannedPhase: 5,
-    description: 'Run local design-quality heuristics with optional BYOK AI analysis.',
+    shortcutHint: 'Q',
+    description:
+      'Evidence-backed design-quality audit separating usability issues from aesthetic flags.',
   },
   {
     id: 'tech-stack',
     label: 'Tech Stack',
     shortLabel: 'Tech Stack',
     group: 'main',
-    status: 'planned',
+    status: 'ready',
     plannedPhase: 3,
-    description: 'Detect frontend frameworks, libraries, bundlers, and meta generators.',
+    shortcutHint: 'X',
+    description:
+      'Conservative detection of frontend frameworks, styling, animation, icons, and CMS.',
   },
 
   // 7 Additional Tools (Expandable Drawer)
@@ -154,9 +164,11 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     label: 'Accessibility',
     shortLabel: 'A11y',
     group: 'more',
-    status: 'planned',
+    status: 'ready',
     plannedPhase: 5,
-    description: 'Audit WCAG compliance via lazy-loaded axe-core, landmarks, and tab order.',
+    shortcutHint: 'Y',
+    description:
+      'Audit WCAG 2.2 compliance via lazy-loaded axe-core, contrast, keyboard, and ARIA checks.',
   },
   {
     id: 'design-system',
@@ -194,18 +206,22 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     label: 'Animations',
     shortLabel: 'Motion',
     group: 'more',
-    status: 'planned',
+    status: 'ready',
     plannedPhase: 5,
-    description: 'Inspect CSS keyframes and Web Animations with playback scrubbing.',
+    shortcutHint: 'N',
+    description:
+      'Inspect CSS animations, transitions, Web Animations API timelines, keyframes, and reduced-motion rules.',
   },
   {
     id: 'asset-library',
     label: 'Asset Library',
     shortLabel: 'Library',
     group: 'more',
-    status: 'planned',
+    status: 'ready',
     plannedPhase: 5,
-    description: 'Organize, convert, and reuse extracted assets in local project history.',
+    shortcutHint: 'B',
+    description:
+      'Browse, organize into local collections, inspect duplicates, preview, and bulk-export assets.',
   },
 ] as const;
 

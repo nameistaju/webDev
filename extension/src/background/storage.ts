@@ -1,4 +1,5 @@
 import type {
+  CompanionConfig,
   ResponsivePreset,
   StudioSettings,
   StudioStateSnapshot,
@@ -16,7 +17,15 @@ export const STORAGE_KEYS = {
   settings: 'wis.settings.v1',
   uiState: 'wis.uiState.v1',
   responsivePresets: 'wis.responsivePresets.v1',
+  companionConfig: 'wis.companionConfig.v1',
 } as const;
+
+export const DEFAULT_COMPANION_CONFIG: CompanionConfig = {
+  port: 47832,
+  token: '',
+  outputDir: '',
+  allowPrivateNetworks: false,
+};
 
 export interface StoragePort {
   get(keys: string[]): Promise<Record<string, unknown>>;
@@ -41,12 +50,38 @@ export async function writeSettings(
     await writeToolbarUiState(storage, { moreExpanded: next.defaultExpandedMore });
   }
 
+  if (patch.companionPort !== undefined && next.companionPort !== current.companionPort) {
+    const compResult = await storage.get([STORAGE_KEYS.companionConfig]);
+    const compRaw = compResult[STORAGE_KEYS.companionConfig] as
+      Partial<CompanionConfig> | undefined;
+    if (compRaw) {
+      await storage.set({
+        [STORAGE_KEYS.companionConfig]: {
+          ...DEFAULT_COMPANION_CONFIG,
+          ...compRaw,
+          port: next.companionPort,
+        },
+      });
+    }
+  }
+
   return next;
 }
 
 export async function resetSettings(storage: StoragePort): Promise<StudioSettings> {
   await storage.set({ [STORAGE_KEYS.settings]: DEFAULT_SETTINGS });
   await writeToolbarUiState(storage, { moreExpanded: DEFAULT_SETTINGS.defaultExpandedMore });
+  const compResult = await storage.get([STORAGE_KEYS.companionConfig]);
+  const compRaw = compResult[STORAGE_KEYS.companionConfig] as Partial<CompanionConfig> | undefined;
+  if (compRaw) {
+    await storage.set({
+      [STORAGE_KEYS.companionConfig]: {
+        ...DEFAULT_COMPANION_CONFIG,
+        ...compRaw,
+        port: DEFAULT_SETTINGS.companionPort,
+      },
+    });
+  }
   return DEFAULT_SETTINGS;
 }
 
@@ -96,4 +131,65 @@ export async function writeResponsivePresets(
   const sanitized = sanitizeResponsivePresets(presets);
   await storage.set({ [STORAGE_KEYS.responsivePresets]: sanitized });
   return sanitized;
+}
+
+export function normalizeCompanionToken(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^Bearer\s+/i, '')
+    .trim()
+    .replace(/^["']+/, '')
+    .replace(/["',;]+$/, '')
+    .trim();
+}
+
+export async function readCompanionConfig(storage: StoragePort): Promise<CompanionConfig> {
+  const result = await storage.get([STORAGE_KEYS.companionConfig]);
+  const raw = result[STORAGE_KEYS.companionConfig] as Partial<CompanionConfig> | undefined;
+  const settings = await readSettings(storage);
+  const port =
+    typeof raw?.port === 'number' &&
+    Number.isInteger(raw.port) &&
+    raw.port >= 1024 &&
+    raw.port <= 65535
+      ? raw.port
+      : settings.companionPort;
+  return {
+    port,
+    token: typeof raw?.token === 'string' ? normalizeCompanionToken(raw.token) : '',
+    outputDir: typeof raw?.outputDir === 'string' ? raw.outputDir.trim() : '',
+    allowPrivateNetworks: Boolean(raw?.allowPrivateNetworks),
+  };
+}
+
+export async function writeCompanionConfig(
+  storage: StoragePort,
+  patch: Partial<CompanionConfig>,
+): Promise<CompanionConfig> {
+  const current = await readCompanionConfig(storage);
+  const port =
+    typeof patch.port === 'number' &&
+    Number.isInteger(patch.port) &&
+    patch.port >= 1024 &&
+    patch.port <= 65535
+      ? patch.port
+      : current.port;
+  const next: CompanionConfig = {
+    port,
+    token: typeof patch.token === 'string' ? normalizeCompanionToken(patch.token) : current.token,
+    outputDir: typeof patch.outputDir === 'string' ? patch.outputDir.trim() : current.outputDir,
+    allowPrivateNetworks:
+      typeof patch.allowPrivateNetworks === 'boolean'
+        ? patch.allowPrivateNetworks
+        : current.allowPrivateNetworks,
+  };
+  await storage.set({ [STORAGE_KEYS.companionConfig]: next });
+  if (port !== current.port) {
+    const currentSettings = await readSettings(storage);
+    if (currentSettings.companionPort !== port) {
+      const nextSettings = sanitizeSettings({ companionPort: port }, currentSettings);
+      await storage.set({ [STORAGE_KEYS.settings]: nextSettings });
+    }
+  }
+  return next;
 }

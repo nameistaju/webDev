@@ -156,4 +156,17 @@ describe('background message handler', () => {
       expect((uiAfterReset.data as { moreExpanded: boolean | null }).moreExpanded).toBe(false);
     }
   });
+
+  it('normalizes pasted companion bearer tokens (strips Bearer prefix, quotes, and trailing commas)', async () => {
+    const { adapter } = createMemoryAdapter();
+    const res = await handleExtensionMessage(adapter, {
+      type: 'COMPANION_CONFIG_SET',
+      requestId: 'c1',
+      payload: { token: '  Bearer "abcdef1234567890", ' },
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect((res.data as { token: string }).token).toBe('abcdef1234567890');
+    }
+  });
 });

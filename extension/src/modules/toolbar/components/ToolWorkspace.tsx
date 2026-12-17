@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useDrag } from '../hooks/useDrag.js';
 import { useResize } from '../hooks/useResize.js';
 import { getStudioTokens } from '../styles/tokens.js';
+import { WorkspaceErrorBoundary } from './WorkspaceErrorBoundary.js';
 
 export interface ToolbarAnchorRect {
   readonly x: number;
@@ -19,7 +20,9 @@ export interface ToolbarAnchorRect {
 
 interface ToolWorkspaceProps {
   readonly title: string;
+  readonly subtitle?: string;
   readonly badge?: string;
+  readonly dockSide?: 'center' | 'right';
   readonly theme: 'dark' | 'light';
   readonly toolbarRect: ToolbarAnchorRect;
   readonly defaultSize: ElementDimensions;
@@ -45,7 +48,9 @@ const VIEWPORT_MARGIN = 12;
 
 export function ToolWorkspace({
   title,
+  subtitle,
   badge,
+  dockSide = 'center',
   theme,
   toolbarRect,
   defaultSize,
@@ -66,6 +71,25 @@ export function ToolWorkspace({
   const tokens = getStudioTokens(theme === 'dark');
   const computedPosRef = useRef<ToolbarPosition>({ x: VIEWPORT_MARGIN, y: VIEWPORT_MARGIN });
 
+  const computeDefaultPos = useCallback(
+    (panelSize: ElementDimensions, vp: ViewportSize): ToolbarPosition => {
+      if (dockSide === 'right') {
+        const clamped = clampWorkspaceSize(panelSize, vp, minSize, VIEWPORT_MARGIN);
+        const rightX = Math.max(VIEWPORT_MARGIN, vp.width - clamped.width - VIEWPORT_MARGIN);
+        const maxBottomY = Math.max(VIEWPORT_MARGIN, toolbarRect.y - clamped.height - 10);
+        const preferredY = Math.min(VIEWPORT_MARGIN + 4, maxBottomY);
+        return clampToolbarPosition(
+          { x: rightX, y: Math.max(VIEWPORT_MARGIN, preferredY) },
+          clamped,
+          vp,
+          VIEWPORT_MARGIN,
+        );
+      }
+      return computeSmartWorkspacePosition(toolbarRect, panelSize, vp, VIEWPORT_MARGIN);
+    },
+    [dockSide, minSize, toolbarRect],
+  );
+
   const resolveSmartPosition = useCallback(
     (measuredSize: ElementDimensions, vp: ViewportSize) => {
       const clampedSize = clampWorkspaceSize(
@@ -74,9 +98,9 @@ export function ToolWorkspace({
         minSize,
         VIEWPORT_MARGIN,
       );
-      return computeSmartWorkspacePosition(toolbarRect, clampedSize, vp, VIEWPORT_MARGIN);
+      return computeDefaultPos(clampedSize, vp);
     },
-    [defaultSize, minSize, toolbarRect],
+    [computeDefaultPos, defaultSize, minSize],
   );
 
   const {
@@ -110,20 +134,29 @@ export function ToolWorkspace({
     onCommitSize: (nextSize, origin) => onCommitSize(nextSize, origin),
   });
 
+  const toolbarIsAtBottom =
+    toolbarRect.y > viewport.height * 0.5 && toolbarRect.y < viewport.height;
+  const maxHeightAboveDock = toolbarIsAtBottom
+    ? Math.max(220, toolbarRect.y - VIEWPORT_MARGIN * 2)
+    : Math.max(220, viewport.height - VIEWPORT_MARGIN * 2);
+
   const effectiveSize: ElementDimensions = useMemo(
     () =>
       maximized
         ? {
             width: Math.max(280, viewport.width - VIEWPORT_MARGIN * 2),
-            height: Math.max(240, viewport.height - VIEWPORT_MARGIN * 2),
+            height: Math.max(240, maxHeightAboveDock),
           }
         : minimized
           ? {
               width: Math.min(size.width, Math.max(260, viewport.width - VIEWPORT_MARGIN * 2)),
               height: 40,
             }
-          : size,
-    [maximized, minimized, size, viewport.height, viewport.width],
+          : {
+              width: Math.min(size.width, Math.max(280, viewport.width - VIEWPORT_MARGIN * 2)),
+              height: draggedPos ? size.height : Math.min(size.height, maxHeightAboveDock),
+            },
+    [draggedPos, maxHeightAboveDock, maximized, minimized, size, viewport.width],
   );
 
   const computedPos = useMemo(
@@ -132,8 +165,8 @@ export function ToolWorkspace({
         ? { x: VIEWPORT_MARGIN, y: VIEWPORT_MARGIN }
         : draggedPos
           ? clampToolbarPosition(draggedPos, effectiveSize, viewport, VIEWPORT_MARGIN)
-          : computeSmartWorkspacePosition(toolbarRect, effectiveSize, viewport, VIEWPORT_MARGIN),
-    [draggedPos, effectiveSize, maximized, toolbarRect, viewport],
+          : computeDefaultPos(effectiveSize, viewport),
+    [computeDefaultPos, draggedPos, effectiveSize, maximized, viewport],
   );
 
   useEffect(() => {
@@ -156,7 +189,9 @@ export function ToolWorkspace({
         width: `${effectiveSize.width}px`,
         ...(minimized ? {} : { height: `${effectiveSize.height}px` }),
         maxWidth: `calc(100vw - ${VIEWPORT_MARGIN * 2}px)`,
-        maxHeight: `calc(100dvh - ${VIEWPORT_MARGIN * 2}px)`,
+        maxHeight: draggedPos
+          ? `calc(100dvh - ${VIEWPORT_MARGIN * 2}px)`
+          : `${maxHeightAboveDock}px`,
         pointerEvents: 'auto',
       }}
       onPointerDown={(e) => e.stopPropagation()}
@@ -194,6 +229,11 @@ export function ToolWorkspace({
           )}
           <span className="h-2 w-2 shrink-0 rounded-full bg-violet-500" aria-hidden="true" />
           <h2 className="truncate text-[12px] font-semibold tracking-tight">{title}</h2>
+          {subtitle && (
+            <span className={`hidden truncate text-[10.5px] sm:inline ${tokens.textMuted}`}>
+              {subtitle}
+            </span>
+          )}
           {badge && (
             <span
               className={`hidden shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium sm:inline-block ${tokens.badgeAccent}`}
@@ -274,7 +314,9 @@ export function ToolWorkspace({
           data-testid="wis-workspace-body"
           className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain p-3"
         >
-          {children}
+          <WorkspaceErrorBoundary title={title} isDark={theme === 'dark'} onClose={onClose}>
+            {children}
+          </WorkspaceErrorBoundary>
         </div>
       )}
 

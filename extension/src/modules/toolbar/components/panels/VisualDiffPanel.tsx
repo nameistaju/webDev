@@ -7,6 +7,8 @@ import type {
   VisualDiffImageRef,
 } from '@wis/shared-types';
 import {
+  Check,
+  Copy,
   Download,
   GitCompare,
   Maximize2,
@@ -17,8 +19,48 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { getStudioTokens } from '../../styles/tokens.js';
+import { copyText } from '../../utils/clipboard.js';
+
+function buildVisualDiffFixPrompt(result: VisualComparisonResult): string {
+  const m = result.metrics;
+  const h = Math.max(1, m.comparedHeight);
+  const bandName = (y: number): string => {
+    const ratio = y / h;
+    if (ratio < 0.15) return 'Header / Top Bar';
+    if (ratio < 0.4) return 'Hero / Upper Section';
+    if (ratio < 0.75) return 'Middle Content Section';
+    return 'Lower / Footer Section';
+  };
+
+  const lines: string[] = [
+    `Refine the candidate UI ("${result.candidate.label}") to match the reference design ("${result.baseline.label}") based on measured pixel-diff evidence:`,
+    '',
+    'MEASURED VISUAL DIFF METRICS',
+    `- Viewport compared: ${m.comparedWidth}×${m.comparedHeight}px (${m.dimensionsMatched ? 'exact dimension match' : `baseline ${m.baselineWidth}×${m.baselineHeight} vs candidate ${m.candidateWidth}×${m.candidateHeight}`})`,
+    `- Changed pixels: ${m.changedPercentage}% (${m.changedPixels.toLocaleString()} px mismatched)`,
+    `- Color delta: mean ${m.meanColorDelta}, max ${m.maxColorDelta}`,
+  ];
+
+  if (m.diffRegions.length > 0) {
+    lines.push('', 'TOP CHANGED REGIONS (prioritize these bounding boxes)');
+    for (const [idx, region] of m.diffRegions.slice(0, 6).entries()) {
+      lines.push(
+        `${idx + 1}. ${bandName(region.y)} — box (${region.x}px, ${region.y}px) size ${region.width}×${region.height}px (${region.changedPixels.toLocaleString()} changed px)`,
+      );
+    }
+  }
+
+  lines.push(
+    '',
+    'REFINEMENT INSTRUCTIONS',
+    '- Inspect each changed region above for spacing, font-weight/size, border-radius, alignment, or surface color drift.',
+    '- Modify only the targeted layout/token classes needed to eliminate the visual delta; do not rewrite unrelated sections.',
+  );
+
+  return lines.join('\n');
+}
 
 interface VisualDiffPanelProps {
   readonly isDark: boolean;
@@ -72,6 +114,15 @@ export function VisualDiffPanel({
   const [showDiffBoxes, setShowDiffBoxes] = useState(true);
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [copiedFixPrompt, setCopiedFixPrompt] = useState(false);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
   const dragStateRef = useRef<{
     startX: number;
     startY: number;
@@ -122,7 +173,9 @@ export function VisualDiffPanel({
             <div className="text-[11px] font-semibold">{label}</div>
             <div className={`text-[10px] ${tokens.textMuted}`}>
               {current
-                ? `${current.label} · ${current.width}×${current.height}`
+                ? `${current.label} · ${current.width}×${current.height}${
+                    current.devicePixelRatio ? ` · DPR ${current.devicePixelRatio}x` : ''
+                  }`
                 : 'No image loaded'}
             </div>
           </div>
@@ -180,7 +233,11 @@ export function VisualDiffPanel({
   };
 
   return (
-    <div data-testid="wis-visual-diff-panel" className="flex h-full flex-col gap-2.5">
+    <div
+      ref={panelRef}
+      data-testid="wis-visual-diff-panel"
+      className="flex h-full flex-col gap-2.5"
+    >
       {/* Dual Input Slots */}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {renderSlotControls('baseline', baseline)}
@@ -338,11 +395,14 @@ export function VisualDiffPanel({
       )}
 
       {result && !result.metrics.dimensionsMatched && (
-        <div className={`rounded-md border px-2.5 py-1.5 text-[10px] ${tokens.bannerWarning}`}>
+        <div
+          data-testid="wis-diff-dimension-mismatch"
+          className={`rounded-md border px-2.5 py-1.5 text-[10px] ${tokens.bannerWarning}`}
+        >
           Dimensions differed: Baseline ({result.metrics.baselineWidth}×
           {result.metrics.baselineHeight}) vs Candidate ({result.metrics.candidateWidth}×
-          {result.metrics.candidateHeight}). Normalized to {result.metrics.comparedWidth}×
-          {result.metrics.comparedHeight} via{' '}
+          {result.metrics.candidateHeight}). Original images remain untouched; pixel diff aligned
+          non-resampling to {result.metrics.comparedWidth}×{result.metrics.comparedHeight} via{' '}
           <strong>{result.metrics.normalizationStrategy}</strong>.
         </div>
       )}
@@ -498,6 +558,28 @@ export function VisualDiffPanel({
               </div>
 
               <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                <button
+                  type="button"
+                  data-testid="wis-diff-copy-fix-prompt"
+                  onClick={() =>
+                    void copyText(
+                      buildVisualDiffFixPrompt(result),
+                      panelRef.current?.getRootNode(),
+                    ).then((ok) => {
+                      if (!ok) return;
+                      setCopiedFixPrompt(true);
+                      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+                      copyTimerRef.current = window.setTimeout(
+                        () => setCopiedFixPrompt(false),
+                        1600,
+                      );
+                    })
+                  }
+                  className={`flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold ${tokens.btnPrimary}`}
+                >
+                  {copiedFixPrompt ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  <span>{copiedFixPrompt ? 'Copied' : 'Copy Fix Prompt'}</span>
+                </button>
                 <button
                   type="button"
                   data-testid="wis-diff-download-png"

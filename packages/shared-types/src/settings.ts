@@ -25,6 +25,8 @@ export interface StudioSettings {
   readonly colorFormat: ColorFormat;
   readonly defaultExpandedMore: boolean;
   readonly companionPort: number;
+  readonly hiddenTools?: readonly ToolId[];
+  readonly onboardingDismissed?: boolean;
 }
 
 export interface ToolbarUiState {

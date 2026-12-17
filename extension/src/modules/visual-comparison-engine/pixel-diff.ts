@@ -5,7 +5,12 @@ import type {
   VisualDiffImageRef,
   VisualDiffMetrics,
 } from '@wis/shared-types';
-import { decodeDataUrlToCanvas, estimateDataUrlByteSize } from '../capture-engine/image-codec.js';
+import {
+  decodeDataUrlToCanvas,
+  estimateDataUrlByteSize,
+  measureDataUrlDimensions,
+  SAFE_CAPTURE_MAX_PIXELS,
+} from '../capture-engine/image-codec.js';
 
 export interface NormalizedCanvasDimensions {
   readonly width: number;
@@ -195,64 +200,88 @@ export async function compareVisualImages(
     strategy,
   );
 
-  const normBase = drawNormalizedCanvas(baseCanvasRaw, dims.width, dims.height, strategy);
-  const normCand = drawNormalizedCanvas(candCanvasRaw, dims.width, dims.height, strategy);
-  const baseCtx = normBase.getContext('2d');
-  const candCtx = normCand.getContext('2d');
-  if (!baseCtx || !candCtx) {
-    throw new Error('2D canvas context unavailable for pixel diff');
+  if (dims.width * dims.height > SAFE_CAPTURE_MAX_PIXELS) {
+    baseCanvasRaw.width = 0;
+    baseCanvasRaw.height = 0;
+    candCanvasRaw.width = 0;
+    candCanvasRaw.height = 0;
+    throw new Error(
+      `Comparison dimensions (${dims.width}×${dims.height} px) exceed safe browser pixel budget (${SAFE_CAPTURE_MAX_PIXELS.toLocaleString()} px). Capture a viewport or smaller region instead.`,
+    );
   }
 
-  const baseData = baseCtx.getImageData(0, 0, dims.width, dims.height);
-  const candData = candCtx.getImageData(0, 0, dims.width, dims.height);
-  const computed = computePixelDiffBuffers(
-    baseData.data,
-    candData.data,
-    dims.width,
-    dims.height,
-    threshold,
-  );
+  let normBase: HTMLCanvasElement | null = null;
+  let normCand: HTMLCanvasElement | null = null;
+  let diffCanvas: HTMLCanvasElement | null = null;
+  let metrics: VisualDiffMetrics;
+  let diffDataUrl: string;
 
-  const diffCanvas = document.createElement('canvas');
-  diffCanvas.width = dims.width;
-  diffCanvas.height = dims.height;
-  const diffCtx = diffCanvas.getContext('2d');
-  if (!diffCtx) {
-    throw new Error('2D canvas context unavailable for diff map output');
+  try {
+    normBase = drawNormalizedCanvas(baseCanvasRaw, dims.width, dims.height, strategy);
+    normCand = drawNormalizedCanvas(candCanvasRaw, dims.width, dims.height, strategy);
+    const baseCtx = normBase.getContext('2d');
+    const candCtx = normCand.getContext('2d');
+    if (!baseCtx || !candCtx) {
+      throw new Error('2D canvas context unavailable for pixel diff');
+    }
+
+    const baseData = baseCtx.getImageData(0, 0, dims.width, dims.height);
+    const candData = candCtx.getImageData(0, 0, dims.width, dims.height);
+    const computed = computePixelDiffBuffers(
+      baseData.data,
+      candData.data,
+      dims.width,
+      dims.height,
+      threshold,
+    );
+
+    diffCanvas = document.createElement('canvas');
+    diffCanvas.width = dims.width;
+    diffCanvas.height = dims.height;
+    const diffCtx = diffCanvas.getContext('2d');
+    if (!diffCtx) {
+      throw new Error('2D canvas context unavailable for diff map output');
+    }
+    const diffImageData = diffCtx.createImageData(dims.width, dims.height);
+    diffImageData.data.set(computed.diffRgba);
+    diffCtx.putImageData(diffImageData, 0, 0);
+    diffDataUrl = diffCanvas.toDataURL('image/png');
+
+    metrics = {
+      comparedWidth: dims.width,
+      comparedHeight: dims.height,
+      baselineWidth: baseline.width,
+      baselineHeight: baseline.height,
+      candidateWidth: candidate.width,
+      candidateHeight: candidate.height,
+      dimensionsMatched: dims.matched,
+      normalizationStrategy: strategy,
+      threshold,
+      totalPixels: computed.totalPixels,
+      changedPixels: computed.changedPixels,
+      changedPercentage: computed.changedPercentage,
+      meanColorDelta: computed.meanColorDelta,
+      maxColorDelta: computed.maxColorDelta,
+      diffRegions: computed.diffRegions,
+    };
+  } finally {
+    baseCanvasRaw.width = 0;
+    baseCanvasRaw.height = 0;
+    candCanvasRaw.width = 0;
+    candCanvasRaw.height = 0;
+    if (normBase) {
+      normBase.width = 0;
+      normBase.height = 0;
+    }
+    if (normCand) {
+      normCand.width = 0;
+      normCand.height = 0;
+    }
+    if (diffCanvas) {
+      diffCanvas.width = 0;
+      diffCanvas.height = 0;
+    }
   }
-  const diffImageData = diffCtx.createImageData(dims.width, dims.height);
-  diffImageData.data.set(computed.diffRgba);
-  diffCtx.putImageData(diffImageData, 0, 0);
-  const diffDataUrl = diffCanvas.toDataURL('image/png');
-
-  baseCanvasRaw.width = 0;
-  baseCanvasRaw.height = 0;
-  candCanvasRaw.width = 0;
-  candCanvasRaw.height = 0;
-  normBase.width = 0;
-  normBase.height = 0;
-  normCand.width = 0;
-  normCand.height = 0;
-  diffCanvas.width = 0;
-  diffCanvas.height = 0;
-
-  const metrics: VisualDiffMetrics = {
-    comparedWidth: dims.width,
-    comparedHeight: dims.height,
-    baselineWidth: baseline.width,
-    baselineHeight: baseline.height,
-    candidateWidth: candidate.width,
-    candidateHeight: candidate.height,
-    dimensionsMatched: dims.matched,
-    normalizationStrategy: strategy,
-    threshold,
-    totalPixels: computed.totalPixels,
-    changedPixels: computed.changedPixels,
-    changedPercentage: computed.changedPercentage,
-    meanColorDelta: computed.meanColorDelta,
-    maxColorDelta: computed.maxColorDelta,
-    diffRegions: computed.diffRegions,
-  };
 
   const id =
     typeof crypto.randomUUID === 'function'
@@ -292,11 +321,7 @@ export async function readLocalImageFileAsRef(file: File): Promise<VisualDiffIma
     reader.readAsDataURL(file);
   });
 
-  const canvas = await decodeDataUrlToCanvas(dataUrl);
-  const width = canvas.width;
-  const height = canvas.height;
-  canvas.width = 0;
-  canvas.height = 0;
+  const { width, height } = await measureDataUrlDimensions(dataUrl);
 
   return {
     id:

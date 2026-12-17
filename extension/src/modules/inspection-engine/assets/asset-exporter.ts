@@ -1,10 +1,14 @@
 import type {
+  AssetCategory,
+  AssetCollection,
   AssetDownloadItemOutcome,
+  AssetDuplicateGroup,
   AssetScanResult,
   ExtractedAsset,
   GltfParsedMetadata,
 } from '@wis/shared-types';
 import { zipSync } from 'fflate';
+import { downloadBlob } from '../../shared/download.js';
 import { sanitizeFilename } from './asset-normalizer.js';
 
 export function toSafeSvgPreviewDataUri(inlineMarkup: string | undefined): string | null {
@@ -129,23 +133,7 @@ async function resolveAssetBytes(asset: ExtractedAsset): Promise<{
 }
 
 export function triggerBlobDownload(doc: Document, filename: string, blob: Blob): boolean {
-  const shadowMount = doc.querySelector('web-inspector-studio-host')?.shadowRoot?.firstElementChild;
-  const targetParent = shadowMount ?? doc.body;
-  if (typeof URL.createObjectURL !== 'function' || !targetParent) {
-    return false;
-  }
-  const objectUrl = URL.createObjectURL(blob);
-  const anchor = doc.createElement('a');
-  anchor.href = objectUrl;
-  anchor.download = sanitizeFilename(filename, 'asset');
-  anchor.style.display = 'none';
-  targetParent.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => {
-    URL.revokeObjectURL(objectUrl);
-  }, 1500);
-  return true;
+  return downloadBlob(doc, sanitizeFilename(filename, 'asset'), blob, { fallbackName: 'asset' });
 }
 
 export async function downloadSingleAsset(
@@ -177,21 +165,42 @@ export async function downloadSingleAsset(
 }
 
 function makeUniqueZipFilename(desired: string, used: Set<string>): string {
-  const safe = sanitizeFilename(desired, 'asset');
+  const safePath = desired
+    .split('/')
+    .filter(Boolean)
+    .map((segment) => sanitizeFilename(segment, 'asset'))
+    .join('/');
+  const safe = safePath || 'asset';
   if (!used.has(safe)) {
     used.add(safe);
     return safe;
   }
-  const dotIdx = safe.lastIndexOf('.');
-  const stem = dotIdx > 0 ? safe.slice(0, dotIdx) : safe;
-  const ext = dotIdx > 0 ? safe.slice(dotIdx) : '';
+  const slashIdx = safe.lastIndexOf('/');
+  const dir = slashIdx >= 0 ? safe.slice(0, slashIdx + 1) : '';
+  const leaf = slashIdx >= 0 ? safe.slice(slashIdx + 1) : safe;
+  const dotIdx = leaf.lastIndexOf('.');
+  const stem = dotIdx > 0 ? leaf.slice(0, dotIdx) : leaf;
+  const ext = dotIdx > 0 ? leaf.slice(dotIdx) : '';
   let counter = 2;
-  while (used.has(`${stem}-${counter}${ext}`)) {
+  while (used.has(`${dir}${stem}-${counter}${ext}`)) {
     counter += 1;
   }
-  const unique = `${stem}-${counter}${ext}`;
+  const unique = `${dir}${stem}-${counter}${ext}`;
   used.add(unique);
   return unique;
+}
+
+export interface ZipExportProgress {
+  readonly completed: number;
+  readonly total: number;
+  readonly failedCount: number;
+  readonly currentFilename: string;
+}
+
+export interface ZipExportOptions {
+  readonly organizeByCategory?: boolean;
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (progress: ZipExportProgress) => void;
 }
 
 export interface SelectedAssetsZipResult {
@@ -200,15 +209,40 @@ export interface SelectedAssetsZipResult {
   readonly failedCount: number;
   readonly duplicateSkippedCount: number;
   readonly partialFailure: boolean;
+  readonly cancelled?: boolean;
   readonly outcomes: readonly AssetDownloadItemOutcome[];
   readonly warning?: string;
   readonly error?: string;
+}
+
+function categoryFolderName(category: AssetCategory): string {
+  switch (category) {
+    case 'raster-image':
+      return 'images';
+    case 'svg':
+      return 'svgs';
+    case 'icon':
+      return 'icons';
+    case 'font':
+      return 'fonts';
+    case 'video':
+      return 'videos';
+    case 'audio':
+      return 'audio';
+    case 'background-image':
+      return 'backgrounds';
+    case '3d-model':
+      return '3d-models';
+    case 'document':
+      return 'documents';
+  }
 }
 
 export async function downloadSelectedAssetsZip(
   doc: Document,
   assets: readonly ExtractedAsset[],
   zipFilename = 'web-inspector-assets.zip',
+  options: ZipExportOptions = {},
 ): Promise<SelectedAssetsZipResult> {
   if (assets.length === 0) {
     return {
@@ -222,11 +256,8 @@ export async function downloadSelectedAssetsZip(
     };
   }
 
-  const files: Record<string, Uint8Array> = {};
-  const usedNames = new Set<string>(['assets-manifest.json']);
+  const uniqueAssets: ExtractedAsset[] = [];
   const seenResolvedUrls = new Set<string>();
-  const outcomes: AssetDownloadItemOutcome[] = [];
-  let exportedCount = 0;
   let duplicateSkippedCount = 0;
 
   for (const asset of assets) {
@@ -235,25 +266,72 @@ export async function downloadSelectedAssetsZip(
       continue;
     }
     seenResolvedUrls.add(asset.resolvedUrl);
-    try {
-      const { bytes } = await resolveAssetBytes(asset);
-      const entryName = makeUniqueZipFilename(asset.filename, usedNames);
-      files[entryName] = bytes;
-      exportedCount += 1;
-      outcomes.push({
-        assetId: asset.id,
-        filename: entryName,
-        ok: true,
-        byteSize: bytes.byteLength,
-      });
-    } catch (err) {
-      outcomes.push({
-        assetId: asset.id,
-        filename: asset.filename,
-        ok: false,
-        error: err instanceof Error ? err.message : 'Skipped due to error',
-      });
+    uniqueAssets.push(asset);
+  }
+
+  const files: Record<string, Uint8Array> = {};
+  const usedNames = new Set<string>(['assets-manifest.json']);
+  const outcomes: AssetDownloadItemOutcome[] = [];
+  let exportedCount = 0;
+  let completed = 0;
+  const maxConcurrency = 4;
+  let nextIdx = 0;
+
+  const worker = async (): Promise<void> => {
+    while (nextIdx < uniqueAssets.length) {
+      if (options.signal?.aborted) return;
+      const idx = nextIdx;
+      nextIdx += 1;
+      const asset = uniqueAssets[idx]!;
+      try {
+        const { bytes } = await resolveAssetBytes(asset);
+        if (options.signal?.aborted) return;
+        const desired = options.organizeByCategory
+          ? `${categoryFolderName(asset.category)}/${sanitizeFilename(asset.filename, 'asset')}`
+          : asset.filename;
+        const entryName = makeUniqueZipFilename(desired, usedNames);
+        files[entryName] = bytes;
+        exportedCount += 1;
+        outcomes.push({
+          assetId: asset.id,
+          filename: entryName,
+          ok: true,
+          byteSize: bytes.byteLength,
+        });
+      } catch (err) {
+        outcomes.push({
+          assetId: asset.id,
+          filename: asset.filename,
+          ok: false,
+          error: err instanceof Error ? err.message : 'Skipped due to error',
+        });
+      } finally {
+        completed += 1;
+        options.onProgress?.({
+          completed,
+          total: uniqueAssets.length,
+          failedCount: outcomes.filter((o) => !o.ok).length,
+          currentFilename: asset.filename,
+        });
+      }
     }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(maxConcurrency, uniqueAssets.length) }, () => worker()),
+  );
+
+  if (options.signal?.aborted) {
+    return {
+      ok: false,
+      exportedCount: 0,
+      failedCount: outcomes.filter((o) => !o.ok).length,
+      duplicateSkippedCount,
+      partialFailure: false,
+      cancelled: true,
+      outcomes,
+      error: 'ZIP export cancelled by user.',
+    };
   }
 
   const failedCount = outcomes.filter((o) => !o.ok).length;
@@ -517,8 +595,25 @@ export async function download3DModelPackageZip(
   };
 }
 
-export function buildAssetsJsonExport(result: AssetScanResult): string {
-  return JSON.stringify(result, null, 2);
+export function buildAssetsJsonExport(
+  result: AssetScanResult,
+  extra?: {
+    readonly collections?: readonly AssetCollection[];
+    readonly duplicateGroups?: readonly AssetDuplicateGroup[];
+  },
+): string {
+  if (!extra) {
+    return JSON.stringify(result, null, 2);
+  }
+  return JSON.stringify(
+    {
+      ...result,
+      ...(extra.collections ? { collections: extra.collections } : {}),
+      ...(extra.duplicateGroups ? { duplicateGroups: extra.duplicateGroups } : {}),
+    },
+    null,
+    2,
+  );
 }
 
 function escapeCsvCell(value: string): string {

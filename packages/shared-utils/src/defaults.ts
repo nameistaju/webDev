@@ -34,6 +34,22 @@ export const DEFAULT_RESPONSIVE_PRESETS: readonly ResponsivePreset[] = [
   { id: 'mobile-lg', name: 'Mobile L', width: 430, height: 932, category: 'mobile', builtIn: true },
   { id: 'tablet-768', name: 'Tablet', width: 768, height: 1024, category: 'tablet', builtIn: true },
   {
+    id: 'tablet-landscape',
+    name: 'Tablet Landscape',
+    width: 1024,
+    height: 768,
+    category: 'tablet',
+    builtIn: true,
+  },
+  {
+    id: 'laptop-1280',
+    name: 'Laptop S',
+    width: 1280,
+    height: 800,
+    category: 'laptop',
+    builtIn: true,
+  },
+  {
     id: 'laptop-1366',
     name: 'Laptop',
     width: 1366,
@@ -109,12 +125,24 @@ export function sanitizeSettings(
       ? port
       : base.companionPort;
 
+  const hiddenTools = Array.isArray(input.hiddenTools)
+    ? input.hiddenTools.filter((id): id is NonNullable<StudioSettings['hiddenTools']>[number] =>
+        isToolId(id),
+      )
+    : base.hiddenTools;
+  const onboardingDismissed =
+    typeof input.onboardingDismissed === 'boolean'
+      ? input.onboardingDismissed
+      : base.onboardingDismissed;
+
   return {
     theme,
     cssUnit,
     colorFormat,
     defaultExpandedMore,
     companionPort,
+    ...(hiddenTools && hiddenTools.length > 0 ? { hiddenTools } : {}),
+    ...(onboardingDismissed !== undefined ? { onboardingDismissed } : {}),
   };
 }
 

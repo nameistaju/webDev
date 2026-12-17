@@ -6,3 +6,8 @@ export * from './editing.js';
 export * from './assets.js';
 export * from './design-system.js';
 export * from './capture.js';
+export * from './cloning.js';
+export * from './a11y.js';
+export * from './animations.js';
+export * from './intelligence.js';
+export * from './phase13.js';

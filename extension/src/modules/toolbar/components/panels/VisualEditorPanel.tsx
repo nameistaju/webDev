@@ -8,6 +8,7 @@ import type {
 import { Check, Copy, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { parseCssColor } from '../../../css-engine/index.js';
+import { getStudioTokens } from '../../styles/tokens.js';
 import { copyText } from '../../utils/clipboard.js';
 import { EditHistoryBar } from './EditHistoryBar.js';
 
@@ -326,7 +327,7 @@ export function VisualEditorPanel({
             data-testid={`wis-editor-tab-${id}`}
             onClick={() => setCategory(id)}
             className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
-              category === id ? 'border-violet-500/70 bg-violet-500/20 text-violet-300' : btn
+              category === id ? getStudioTokens(isDark).pillActive : btn
             }`}
           >
             {label}

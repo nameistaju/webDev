@@ -5,7 +5,7 @@ export {
   isLikelyIconFontElement,
   isLikelySvgIcon,
 } from './asset-classifier.js';
-export { AssetDeduplicator } from './asset-deduplicator.js';
+export { AssetDeduplicator, buildDuplicateGroups } from './asset-deduplicator.js';
 export {
   buildAssetsCsvExport,
   buildAssetsJsonExport,
@@ -16,6 +16,8 @@ export {
   toSafeSvgPreviewDataUri,
   triggerBlobDownload,
   type SelectedAssetsZipResult,
+  type ZipExportOptions,
+  type ZipExportProgress,
 } from './asset-exporter.js';
 export {
   collectAvailableFormats,

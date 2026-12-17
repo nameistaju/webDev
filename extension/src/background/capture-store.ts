@@ -272,8 +272,18 @@ export function createIndexedDbCaptureStore(
 
       const db = await openDb();
       const tx = db.transaction(CAPTURES_STORE, 'readwrite');
-      await idbRequest(tx.objectStore(CAPTURES_STORE).put(record));
-      await idbTransactionDone(tx);
+      try {
+        await idbRequest(tx.objectStore(CAPTURES_STORE).put(record));
+        await idbTransactionDone(tx);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'QuotaExceededError') {
+          throw new Error(
+            'Browser IndexedDB storage quota exceeded. Export existing captures as ZIP or delete older items, or capture as JPEG.',
+            { cause: err },
+          );
+        }
+        throw err;
+      }
       return {
         saved: toSummary(record),
         quota: nextQuota,

@@ -2,13 +2,10 @@
 
 :host {
   all: initial;
-  font-family:
-    Inter,
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    Roboto,
-    sans-serif;
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono:
+    'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-sans);
   font-size: 13px;
   line-height: 1.4;
   color-scheme: dark light;
@@ -17,6 +14,7 @@
 
 .wis-surface {
   box-sizing: border-box;
+  font-family: var(--font-sans);
 }
 
 .wis-surface *,
@@ -34,6 +32,15 @@
 
 .wis-drag-handle:active {
   cursor: grabbing;
+}
+
+.wis-dock-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.wis-dock-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .wis-checkerboard-dark {

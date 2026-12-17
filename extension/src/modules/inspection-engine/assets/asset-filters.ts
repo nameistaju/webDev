@@ -4,6 +4,7 @@ import type {
   AssetFilterCriteria,
   ExtractedAsset,
 } from '@wis/shared-types';
+import { canAttemptAssetDownload } from './asset-exporter.js';
 
 function dimensionArea(asset: ExtractedAsset): number {
   const dims = asset.naturalDimensions ?? asset.renderedDimensions;
@@ -105,19 +106,42 @@ export function filterAndSortAssets(
       if (criteria.duplicateStatus === 'unique' && asset.occurrences !== 1) {
         return false;
       }
+      if (criteria.originScope === 'inline') {
+        if (asset.originRelation !== 'inline' && asset.originRelation !== 'data') {
+          return false;
+        }
+      } else if (criteria.originScope === 'external') {
+        if (asset.originRelation === 'inline' || asset.originRelation === 'data') {
+          return false;
+        }
+      }
+      if (criteria.statusScope === 'downloadable') {
+        if (!canAttemptAssetDownload(asset).supported || asset.status === 'error') {
+          return false;
+        }
+      } else if (criteria.statusScope === 'failed') {
+        if (asset.status !== 'error' && asset.status !== 'restricted') {
+          return false;
+        }
+      }
       if (!query) return true;
 
       const searchable = [
         asset.filename,
         asset.resolvedUrl,
         asset.originalUrl,
+        asset.category,
         asset.altOrLabel ?? '',
         asset.extension ?? '',
+        asset.mimeType ?? '',
         asset.subtype,
+        asset.sourceElement.selector,
+        asset.discoveryMethod ?? '',
         asset.metadata.fontFamily ?? '',
         asset.metadata.linkText ?? '',
         asset.metadata.svgTitle ?? '',
         asset.metadata.accessibleLabel ?? '',
+        asset.metadata.cssProperty ?? '',
       ]
         .join(' ')
         .toLowerCase();

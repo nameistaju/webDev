@@ -8,6 +8,11 @@ export interface StudioThemeTokens {
   readonly textPrimary: string;
   readonly textSecondary: string;
   readonly textMuted: string;
+  readonly textAccent: string;
+  readonly textWarning: string;
+  readonly textSuccess: string;
+  readonly textDanger: string;
+  readonly hoverAccentText: string;
   readonly focusRing: string;
   readonly iconBtn: string;
   readonly btn: string;
@@ -35,6 +40,11 @@ export function getStudioTokens(isDark: boolean): StudioThemeTokens {
       textPrimary: 'text-zinc-100',
       textSecondary: 'text-zinc-300',
       textMuted: 'text-zinc-400',
+      textAccent: 'text-violet-300',
+      textWarning: 'text-amber-300',
+      textSuccess: 'text-emerald-300',
+      textDanger: 'text-rose-300',
+      hoverAccentText: 'hover:text-violet-300',
       focusRing:
         'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-violet-400',
       iconBtn:
@@ -66,6 +76,11 @@ export function getStudioTokens(isDark: boolean): StudioThemeTokens {
     textPrimary: 'text-zinc-900',
     textSecondary: 'text-zinc-700',
     textMuted: 'text-zinc-500',
+    textAccent: 'text-violet-700',
+    textWarning: 'text-amber-700',
+    textSuccess: 'text-emerald-700',
+    textDanger: 'text-rose-700',
+    hoverAccentText: 'hover:text-violet-700',
     focusRing:
       'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-violet-600',
     iconBtn:

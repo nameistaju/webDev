@@ -64,11 +64,12 @@ The codebase is organized as a modular TypeScript workspace (`packages/` or `src
 | `css-engine` | Content Script / Pure | `getComputedStyle` diffing against browser defaults, CSS rule matching, `css-tree` AST parsing, `colord` color normalization & WCAG contrast, `@font-face` extraction | `shared-types`, `shared-utils`, `csstree`, `colord` |
 | `inspection-engine` | Content Script | Coordinates `dom-engine` + `css-engine` for Inspect, Measure (distance/spacing/rulers), Box Model, Flex/Grid overlay geometry, and Animation (`getAnimations()`) inspection | `shared-types`, `shared-utils`, `dom-engine`, `css-engine` |
 | `design-system-engine` | Content Script / Pure | Aggregates extracted colors, typography scales, spacing, radii, shadows into W3C Design Tokens (DTCG) and Design MD summaries | `shared-types`, `shared-utils`, `css-engine`, `dom-engine` |
-| `asset-engine` | Content Script + SW | Discovers images, SVGs, fonts, videos, favicons, CSS `url()` assets; deduplicates and resolves URLs; downloads via SW/fetch | `shared-types`, `shared-utils`, `css-engine` |
+| `asset-engine` | Content Script + SW | Discovers images, SVGs/sprites, fonts, videos, audio, CSS `url()` & 3D assets; tracks multi-DOM duplicate groups (`buildDuplicateGroups`); downloads individually or via cancellable category-organized ZIP (`fflate`); persists local collections/cached previews in IndexedDB (`asset-store.ts`) | `shared-types`, `shared-utils`, `css-engine`, `dom-engine`, `fflate` |
 | `capture-engine` | Content Script + SW + Offscreen | Viewport, full-page scroll-stitching, region, and element captures using `chrome.tabs.captureVisibleTab` + `OffscreenCanvas`; visual comparison diffing | `shared-types`, `shared-utils`, `dom-engine` |
 | `responsive-engine` | Content Script + SW | Breakpoint extraction from stylesheets, viewport preset simulation (embedded preview frame or `chrome.debugger` device emulation with consent), side-by-side layout checks | `shared-types`, `shared-utils`, `css-engine` |
 | `visual-editing-engine` | Content Script | Edit Text (`contentEditable` with command-pattern Undo/Redo), Arrange (drag/reorder/flex-grid gap/margin visual tweaks), Swap Font (Google/local font injection) | `shared-types`, `shared-utils`, `dom-engine`, `css-engine` |
-| `accessibility-engine` | Content Script (Lazy) | Lazy-loads `axe-core`, maps violations to DOM nodes for highlight overlays, computes landmark/heading/tab-order tree and contrast audits | `shared-types`, `shared-utils`, `dom-engine`, `css-engine`, `axe-core` |
+| `accessibility-engine` | Content Script (Lazy `ISOLATED`) | Lazy-injects `dist/a11y-runner.js` (`axe-core@4.14.1` MPL-2.0) on demand via `chrome.scripting.executeScript`; pairs with supplemental WCAG 2.2 contrast, image/alt, heading/landmark, form/ARIA, and keyboard/target-size audits bounded at 2,500 nodes, plus JSON/Markdown/CSV exports | `shared-types`, `shared-utils`, `dom-engine`, `css-engine`, `axe-core` (lazy Pass 3 bundle) |
+| `animation-engine` | Content Script (Lazy Init) | Zero-dependency CSS `@keyframes`, active/configured transition, Web Animations API (`getAnimations()`), and `prefers-reduced-motion` inspector using `WeakRef` session handles, playback/speed controls, and CSS/JSON/Markdown exports | `shared-types`, `shared-utils`, `dom-engine` |
 | `technology-detection-engine` | Content Script + MAIN probe | Original MIT-safe detector checking window globals (via `chrome.scripting.executeScript({ world: 'MAIN' })`), meta generators, DOM signatures, and script URLs | `shared-types`, `shared-utils` |
 | `cloning-engine` | Pure / Content + Companion | Serializes live DOM + computed/matched CSSOM, rewrites asset paths, prepares hybrid clone payload for standalone ZIP or companion handoff | `shared-types`, `shared-utils`, `dom-engine`, `css-engine`, `asset-engine` |
 | `local-companion` | Node.js Local Service | Localhost-only (`127.0.0.1`) HTTP/WS server driving Playwright Chromium for deep multi-page cloning, CORS-free asset downloading, path rewriting, preview server, and ZIP export | `shared-types`, `shared-utils`, `cloning-engine`, `export-engine`, Playwright |
@@ -124,21 +125,16 @@ Injecting React + Tailwind CSS into arbitrary websites fails if host stylesheets
 ## 6. Storage & Permission Model
 
 ### 6.1 Chrome Permissions (Minimalist MV3)
-- **Required (`manifest.json`):**
-  - `activeTab`: Grants temporary script/capture access to the active tab only on explicit user action (toolbar icon click, keyboard shortcut, context menu).
-  - `scripting`: Injects the content script bundle and on-demand `MAIN` world probe / `axe-core`.
-  - `storage`: Persists user settings, toolbar position, theme, and pinned state (`chrome.storage.local` / `chrome.storage.session`).
-  - `unlimitedStorage`: Allows `IndexedDB` to store full-page PNG captures, snapshots, and local project history without premature 10MB quota eviction.
-  - `downloads`: Exports generated ZIP, JSON, CSS, Markdown, and PNG files cleanly.
-- **Optional (`optional_permissions` / `optional_host_permissions`):**
-  - `offscreen`: Used when full-page canvas stitching exceeds lightweight inline limits.
-  - `http://127.0.0.1/*`: Requested only when the user enables/connects to the Local Companion service.
-  - `<all_urls>` in `optional_host_permissions`: Requested only if the user explicitly opts into auto-open or cross-origin asset fetching in-browser without the companion.
+- **Required (`extension/public/manifest.json`):**
+  - `activeTab`: Grants temporary script/capture access to the active tab only on explicit user action (toolbar icon click or `Alt+Shift+I` keyboard shortcut).
+  - `scripting`: Injects `dist/content.js`, the on-demand `MAIN` world 3D runtime probe, and lazy `dist/a11y-runner.js` (`ISOLATED` world).
+  - `storage`: Persists user settings, toolbar position, theme, and pinned state (`chrome.storage.local`).
+- **Optional (`optional_host_permissions`):**
+  - `http://127.0.0.1/*`: Requested only with explicit user action when enabling Local Companion (`@wis/local-companion`) multi-page cloning or high-DPR Playwright capture workflows.
 
 ### 6.2 Storage Partitioning
-- `chrome.storage.session`: Ephemeral per-tab state (which tabs currently have the toolbar open, active capture lock state).
-- `chrome.storage.local`: User preferences (`theme`, `toolbarPosition`, `minimized`, `shortcuts`, `companionPort`, `defaultExportFormat`).
-- `IndexedDB` (`web-inspector-studio-db` inside extension origin): Heavy artifacts — local project history, saved snapshots, visual comparison baselines, captured images.
+- `chrome.storage.local`: User preferences (`theme`, `cssUnit`, `colorFormat`, `companionPort`, `defaultExpandedMore`, responsive presets, companion config, and UI coordinates).
+- `IndexedDB` inside extension origin (`web-inspector-studio-capture-db` & `web-inspector-studio-asset-db`): Local-only heavy storage with explicit quota bounds (Captures/Comparisons: `40 MB` / `24` captures / `12` comparisons; Asset Library: `30 MB` / `250` records / `25` collections).
 
 ---
 
@@ -158,6 +154,7 @@ d:\webdev\
 │   │   ├── manifest.json
 │   │   └── icons/                  # Generated 16, 32, 48, 128 PNGs
 │   ├── src/
+│   │   ├── a11y/                   # On-demand isolated-world axe-core runner (Pass 3 IIFE)
 │   │   ├── background/             # extension-shell service worker
 │   │   ├── content/                # Content script entry + Shadow DOM host
 │   │   ├── offscreen/              # Offscreen document for canvas/heavy jobs
@@ -173,6 +170,7 @@ d:\webdev\
 │   │       ├── responsive-engine/
 │   │       ├── visual-editing-engine/
 │   │       ├── accessibility-engine/
+│   │       ├── animation-engine/
 │   │       ├── technology-detection-engine/
 │   │       ├── cloning-engine/
 │   │       └── export-engine/
